@@ -316,6 +316,7 @@ test("Scheduler uses Lisbon wall time including DST and generates a valid launch
   assert.throws(() => due(now, "25:00"));
   assert.throws(() => plist("09:60"), /DAILY_CHECK_TIME/);
   const definition = plist("17:05");
+  assert.match(definition, /<key>ProgramArguments<\/key><array><string>\/usr\/bin\/env<\/string><string>\//);
   assert.match(definition, /<key>StartCalendarInterval<\/key><dict><key>Hour<\/key><integer>17<\/integer><key>Minute<\/key><integer>5<\/integer><\/dict>/);
   assert.match(definition, /<key>RunAtLoad<\/key><true\/>/);
   assert.doesNotMatch(definition, /<key>StartInterval<\/key>/);

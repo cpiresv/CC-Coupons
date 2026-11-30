@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { androidTarget, collectAndroidCoupons, couponBackPoint, couponNavigationSwipe, couponTapRange, layoutNodes, parseAndroidCoupon, waitForAndroid } from "../src/android.js";
 import { openStore, saveSnapshot, dashboardData } from "../src/storage.js";
 import { CheckError } from "../src/extraction.js";
@@ -317,6 +318,40 @@ test("Navigation handles a vanished target when the app has already changed scre
   stuck.tap = async () => { attempts++; throw error; };
   await assert.rejects(collectAndroidCoupons(stuck), { code: "ANDROID_UNAVAILABLE" });
   assert.equal(attempts, 3);
+});
+
+test("Coupon navigation resumes after dismissing the Christmas promotion", async () => {
+  const device = fakeDevice(), tap = device.tap, wait = device.waitFor, read = device.read;
+  let covered = false, closing = false, dismissals = 0;
+  device.tap = async (target, snapshot) => {
+    if (target["resource-id"].endsWith("-seeDetail") && !dismissals) { covered = true; return; }
+    await tap(target, snapshot);
+  };
+  device.waitFor = async (predicate) => {
+    if (covered) throw new CheckError("LAYOUT_CHANGED");
+    if (closing) {
+      assert.equal(predicate([]), false);
+      closing = false;
+    }
+    return wait(predicate);
+  };
+  device.read = async () => closing ? [] : read();
+  device.dismissChristmasPromotion = async () => {
+    assert.ok(covered);
+    covered = false;
+    closing = true;
+    dismissals++;
+    return true;
+  };
+  assert.equal((await collectAndroidCoupons(device)).length, 3);
+  assert.equal(dismissals, 1);
+});
+
+test("The Christmas promotion detector locates the X and ignores coupon artwork", { skip: process.platform !== "darwin" }, () => {
+  const closePoint = fixture => JSON.parse(execFileSync("/usr/bin/swift", ["src/find-promotion-close.swift", `test/fixtures/${fixture}`]));
+  const [x, y] = closePoint("christmas-promotion.png");
+  assert.ok(x > 44 && x < 88 && y > 178 && y < 222);
+  assert.equal(closePoint("wells-15-captured.png"), null);
 });
 
 test("Collection discovers all seven stores and queues new coupons after navigating off-screen tabs", async () => {

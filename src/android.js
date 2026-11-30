@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, open, readFile, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { dataDir } from "./config.js";
+import { dataDir, root } from "./config.js";
 import { parseDateRange } from "./dates.js";
 import { CheckError } from "./extraction.js";
 import { readAndroidBalance } from "./balance.js";
@@ -149,9 +149,13 @@ async function navigate(device, nodes, node, predicate) {
     }
     catch (error) {
       if ((error.code !== "LAYOUT_CHANGED" && !missingTarget(error)) || attempt === 2) throw error;
-      nodes = await device.read();
+      const id = node["resource-id"];
+      const target = (candidate) => candidate["resource-id"] === id;
+      if (error.code === "LAYOUT_CHANGED" && await device.dismissChristmasPromotion?.())
+        nodes = await device.waitFor(ns => predicate(ns) || ns.some(target), { timeout: 15000 });
+      else nodes = await device.read();
       if (predicate(nodes)) return nodes;
-      node = nodes.find((n) => n["resource-id"] === node["resource-id"]);
+      node = nodes.find(target);
       if (!node) return device.waitFor(predicate);
     }
   }
@@ -360,6 +364,19 @@ export async function openAndroid(accountId, { headed = false } = {}) {
       async capture() {
         const { stdout } = await execute(adbPath, ["-s", serial, "exec-out", "screencap", "-p"], { env, encoding: "buffer", timeout: 10000, maxBuffer: 8 * 1024 * 1024 });
         return stdout;
+      },
+      async dismissChristmasPromotion() {
+        // The navigation stalled. Look for the campaign's visible close button.
+        const filename = path.join(temporary, `${++sequence}.png`);
+        let point;
+        try {
+          await writeFile(filename, await device.capture(), { mode: 0o600 });
+          const { stdout } = await execute("/usr/bin/swift", [path.join(root, "src/find-promotion-close.swift"), filename], { timeout: 10000, maxBuffer: 1024 });
+          point = JSON.parse(stdout);
+        } catch { return false; }
+        if (!point) return false;
+        await adb(["shell", "input", "touchscreen", "tap", ...point.map(String)]);
+        return true;
       },
     };
     return device;

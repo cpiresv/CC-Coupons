@@ -35,11 +35,12 @@ export function plist(time) {
   const [hour, minute] = dailyTime(time).split(":").map(Number);
   const formulaNode = process.execPath.replace(/\/Cellar\/(node(?:@\d+)?)\/[^/]+\/bin\/node$/, "/opt/$1/bin/node");
   const node = existsSync(formulaNode) ? formulaNode : process.execPath;
+  // Keep launchd's executable stable when Homebrew replaces Node.
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>${label}</string>
-<key>ProgramArguments</key><array><string>${xml(node)}</string><string>${xml(path.join(root, "src/schedule.js"))}</string><string>tick</string></array>
+<key>ProgramArguments</key><array><string>/usr/bin/env</string><string>${xml(node)}</string><string>${xml(path.join(root, "src/schedule.js"))}</string><string>tick</string></array>
 <key>WorkingDirectory</key><string>${xml(root)}</string>
 <key>StartCalendarInterval</key><dict><key>Hour</key><integer>${hour}</integer><key>Minute</key><integer>${minute}</integer></dict>
 <key>RunAtLoad</key><true/>
