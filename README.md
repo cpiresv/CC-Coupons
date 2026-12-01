@@ -133,6 +133,8 @@ While waiting for a screen, temporary reader timeouts and missing layout roots r
 
 The reader closes the observed “AJUDE-NOS A MELHORAR” rating popup through its “fechar avaliação” control before accepting the covered screen as ready. It never selects stars or submits a rating. Closing is limited to two attempts per readiness wait; an absent or ambiguous close control fails safely.
 
+From December 1 through 24, 2026, each manual or scheduled Android refresh checks for that account’s Advent gift. It opens the calendar from the popup or the home banner, taps the door for the current Lisbon date, and waits for the app to show the reward. It then reads the balance and coupons. Once claimed, the app removes the gift banner for that day.
+
 The observed in-app update screen receives one bounded five-minute extension before a retryable timeout. Balance recognition waits up to 90 seconds for the amount after the home screen loads and rechecks the screen between attempts. If a coupon's accessibility label omits the discount unit, the reader verifies that coupon's image. It requires confident text recognition or a strict match to verified artwork, including the unit region, and checks the result against the accessible number. Unconfirmed discounts preserve the previous snapshot. The bundled Wells €30 and 15% references come from the official images already listed in `src/extraction.js`; their stylized units are not reliably recognized as text.
 
 The app does not expose image URLs in its accessibility tree. The dashboard shows the discount text and coupon conditions without an invented image. Activation and usage remain unknown; the collector never selects, activates, archives, or redeems coupons.

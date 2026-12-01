@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, open, readFile, writeFile, rm } from "node:fs/promises"
 import os from "node:os";
 import path from "node:path";
 import { dataDir, root } from "./config.js";
-import { parseDateRange } from "./dates.js";
+import { lisbonParts, parseDateRange } from "./dates.js";
 import { CheckError } from "./extraction.js";
 import { readAndroidBalance } from "./balance.js";
 import { readAndroidDiscount } from "./discount.js";
@@ -257,6 +257,79 @@ export async function waitForAndroid(device, predicate, { timeout = 45000, manua
   throw readError || new CheckError("LAYOUT_CHANGED");
 }
 
+const visible = n => !n.hidden && !n["off-screen"];
+const calendarScreen = ns => ns.some(n => visible(n) && n["resource-id"] === "ChristmasCalendar");
+const home = ns => ns.some(n => visible(n) && n["resource-id"]?.endsWith("-CouponsLink"));
+const bannerContainer = n => visible(n) && n["resource-id"]?.endsWith("-XmasContent");
+const adventBanner = n => bannerContainer(n) &&
+  n.children?.some(child => visible(child) && child.interactions?.includes("CLICKABLE") &&
+    /^Natal Cartão Contin?ente - Descobrir o prémio$/u.test(label(child)));
+
+function adventDay(now) {
+  const { year, month, day } = lisbonParts(now);
+  return year === "2026" && month === "12" && Number(day) <= 24 ? Number(day) : null;
+}
+
+export async function prepareAdventCalendar(device, now) {
+  if (!adventDay(now)) return;
+  const unique = (ns, predicate) => {
+    const matches = ns.filter(n => visible(n) && predicate(n));
+    if (matches.length !== 1) throw new CheckError("LAYOUT_CHANGED");
+    return matches[0];
+  };
+  // The home carousel loads after the coupon link. Once claimed, it renders hidden.
+  let homeSince;
+  let nodes = await device.waitFor(ns => {
+    if (calendarScreen(ns)) return true;
+    if (!home(ns)) { homeSince = undefined; return false; }
+    homeSince ??= Date.now();
+    return ns.some(adventBanner) || ns.some(n => n.hidden && n["resource-id"]?.endsWith("-GamingCarousel")) ||
+      Date.now() - homeSince >= 15000;
+  }, { timeout: 90000 });
+  if (!calendarScreen(nodes)) {
+    if (!nodes.some(bannerContainer)) return;
+    await device.tap(unique(nodes, adventBanner), nodes);
+  }
+  const award = n => n["resource-id"]?.endsWith("-AwardTitleHolder") && label(n).trim();
+  const close = n => n["resource-id"]?.endsWith("-CloseXmasPrize2");
+  const rewardScreen = ns => calendarScreen(ns) && ns.some(n => visible(n) && award(n)) &&
+    ns.some(n => visible(n) && close(n));
+  nodes = await device.waitFor(ns => rewardScreen(ns) || (calendarScreen(ns) &&
+    ns.some(n => visible(n) && label(n) === "Toque no dia de hoje para receber o seu presente")));
+  if (!rewardScreen(nodes)) {
+    const day = adventDay(now);
+    if (!day) throw new CheckError("LAYOUT_CHANGED");
+    const door = unique(nodes, n => n["resource-id"]?.endsWith(`-House${day}`) &&
+      n.interactions?.includes("CLICKABLE") && label(n).startsWith("ChristmasCalendar?"));
+    await device.tap(door, nodes);
+    nodes = await device.waitFor(rewardScreen);
+  }
+  const title = label(unique(nodes, award));
+  await device.tap(unique(nodes, close), nodes);
+  await device.waitFor(ns => home(ns) && !calendarScreen(ns));
+  return title;
+}
+
+export async function readWithAdventCalendar(device, readAccount, onReward, now) {
+  if (!adventDay(now)) return readAccount(device);
+  const reader = { ...device, waitFor(predicate, options) {
+    return device.waitFor(nodes => {
+      if (calendarScreen(nodes) || (home(nodes) && nodes.some(adventBanner)))
+        throw new CheckError("ADVENT_CALENDAR");
+      return predicate(nodes);
+    }, options);
+  } };
+  for (let attempt = 0; ; attempt++) {
+    const reward = await prepareAdventCalendar(device, now);
+    if (reward) onReward(reward);
+    try { return await readAccount(reader); }
+    catch (error) {
+      // Claiming a late popup returns to Home and changes the list. Restart the read there.
+      if (error.code !== "ADVENT_CALENDAR" || attempt > 0) throw error;
+    }
+  }
+}
+
 export async function openAndroid(accountId, { headed = false } = {}) {
   const { port, serial, avd, profile } = androidTarget(accountId);
   const sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || path.join(os.homedir(), "Library/Android/sdk");
@@ -403,16 +476,25 @@ export async function checkAndroid(accountId, onBalance = () => {}, onProgress =
       await writeFile(`${filename}.png`, await device.capture(), { mode: 0o600 });
     } catch {}
   };
-  try {
+  let reportedBalance = false;
+  const readAccount = async reader => {
     onProgress({ stage: "balance" });
     let balance = null;
-    try { balance = await readAndroidBalance(device); }
-    catch (error) { await recordError(error, "balance-error"); }
+    try { balance = await readAndroidBalance(reader); }
+    catch (error) {
+      if (error.code === "ADVENT_CALENDAR") throw error;
+      await recordError(error, "balance-error");
+    }
+    reportedBalance = true;
     onBalance(balance);
     onProgress({ stage: "coupons" });
-    return await collectAndroidCoupons(device, onProgress);
-  }
-  catch (error) {
+    return collectAndroidCoupons(reader, onProgress);
+  };
+  try {
+    return await readWithAdventCalendar(device, readAccount, reward =>
+      console.log(JSON.stringify({ event: "advent_reward", account: accountId, reward })));
+  } catch (error) {
+    if (!reportedBalance) onBalance(null);
     await recordError(error, "error");
     throw error;
   }
