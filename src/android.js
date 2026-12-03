@@ -170,9 +170,10 @@ export async function collectAndroidCoupons(device, onProgress = () => {}) {
   const coupons = [];
   for (const brand of brands) {
     onProgress({ stage: "coupons", brand });
+    const brandLower = brand.toLowerCase();
     const tab = nodes.find((n) => /-SelectInsigniaLink2$/.test(n["resource-id"] || "") && label(n) === brand);
     if (!tab) throw new CheckError("LAYOUT_CHANGED");
-    nodes = await navigate(device, nodes, tab, (ns) => ns.some((n) => /-seeDetail2?$/.test(n["resource-id"] || "")) && ns.some((n) => label(n).toLowerCase().startsWith("desconto ") && label(n).toLowerCase().includes(`na marca ${brand.toLowerCase()}`)));
+    nodes = await navigate(device, nodes, tab, (ns) => ns.some((n) => /-seeDetail2?$/.test(n["resource-id"] || "")) && ns.some((n) => label(n).toLowerCase().startsWith("desconto ") && label(n).toLowerCase().includes(`na marca ${brandLower}`)));
     const expected = new Set(nodes.filter((n) => /-seeDetail2?$/.test(n["resource-id"] || "")).map((n) => n["resource-id"])).size;
     if (!expected || expected > 100) throw new CheckError("UNVERIFIED_EMPTY_STATE");
     const positions = new Set();
@@ -187,7 +188,7 @@ export async function collectAndroidCoupons(device, onProgress = () => {}) {
           if (!position || position > expected) return false;
           if (!ns.some((n) => n["resource-id"]?.endsWith("-Back") && label(n) === "Voltar página anterior" && !n.hidden && !n["off-screen"])) return false;
           const insignia = ns.find((n) => n["resource-id"]?.endsWith("-InsigniaImage"));
-          if (!insignia || !label(insignia).startsWith(brand)) return false;
+          if (!insignia || !label(insignia).toLowerCase().startsWith(brandLower)) return false;
           coupon = parseAndroidCoupon(ns, brand);
           return true;
         } catch { return false; }

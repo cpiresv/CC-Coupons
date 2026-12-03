@@ -214,13 +214,13 @@ test("Store navigation reveals hidden and clipped tabs in both directions, after
   }
 });
 
-function detail(index, total, { code = "10000001", brand = "Continente", discount = "10 %", date = "de 26 de outubro a 8 de novembro de 2026", description = "NUMA COMPRA NO CONTINENTE", unlabeled = false } = {}) {
+function detail(index, total, { code = "10000001", brand = "Continente", insignia = brand, discount = "10 %", date = "de 26 de outubro a 8 de novembro de 2026", description = "NUMA COMPRA NO CONTINENTE", unlabeled = false } = {}) {
   return [
     unlabeled ? node("l1-13_0-CouponDetail_WB") : node("", "CouponDetail"),
     node(`splide9-slide${index}`, unlabeled ? undefined : `${index} of ${total}`, { bounds: "[63,399][1021,1976]" }),
     ...(unlabeled ? [node("VouchersList")] : []),
-    node("l1-13_0-InsigniaImage", brand),
-    node("l1-13_0-b8-Image", `Desconto ${discount} em Cartão na marca ${brand}`),
+    node("l1-13_0-InsigniaImage", insignia),
+    node("l1-13_0-b8-Image", `Desconto ${discount} em Cartão na marca ${insignia}`),
     node("l1-13_0-b9-ConditionsContainer", description),
     node("l1-13_0-b6-Date", date),
     node("l1-13_0-VoucherCode", `Código: ${code}`),
@@ -254,11 +254,12 @@ test("Android details supply exact codes, future discounts and dates without inv
   assert.equal(layoutNodes([{ content: [{ children: detail(1, 1) }] }]).length, 10);
 });
 
-function fakeDevice({ duplicate = false, wrongTotal = false, ignoredTap = false, partialDetail = false, reordered = false, ignoredBacks = 0, overflowStores = false, unlabeled = false } = {}) {
-  const stores = overflowStores ? brands : ["Continente", "Galp"];
+function fakeDevice({ duplicate = false, wrongTotal = false, ignoredTap = false, partialDetail = false, reordered = false, ignoredBacks = 0, overflowStores = false, unlabeled = false,
+  secondOffer = { code: "20000001", brand: "Galp", discount: "0.1 €" } } = {}) {
+  const stores = overflowStores ? brands : ["Continente", secondOffer.brand];
   const offers = [
     [{ code: "10000001" }, { code: duplicate ? "10000001" : "10000002", discount: "35 %", ...(duplicate ? {} : { date: "de 9 a 19 de novembro de 2026" }) }],
-    [{ code: "20000001", brand: "Galp", discount: "0.1 €" }],
+    [secondOffer],
     ...(overflowStores ? brands.slice(2).map((brand, i) => [{ code: String(30000001 + i), brand }]) : []),
   ];
   let screen = "home", store = 0, index = 0, offset = 0, scrollY = 0;
@@ -303,6 +304,15 @@ function fakeDevice({ duplicate = false, wrongTotal = false, ignoredTap = false,
     },
   };
 }
+
+test("Collection matches the Sol tab to the SOL Natal coupon badge", async () => {
+  const secondOffer = {
+    code: "18508574", brand: "Sol", insignia: "SOL Natal", discount: "15 %",
+    date: "de 3 a 20 de dezembro de 2026",
+  };
+  const coupons = await collectAndroidCoupons(fakeDevice({ secondOffer }));
+  assert.ok(coupons.some(coupon => coupon.key === "Sol:18508574:2026-12-03" && coupon.discount === "15%"));
+});
 
 test("Navigation handles a vanished target when the app has already changed screens, with bounded retries", async () => {
   const error = Object.assign(new CheckError("ANDROID_UNAVAILABLE"), { cause: { stderr: "No matching elements\n" } });
