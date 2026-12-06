@@ -267,7 +267,7 @@ function fakeDevice({ duplicate = false, wrongTotal = false, ignoredTap = false,
   const read = () => screen === "home" ? [node("b30-CouponsLink", "Cupões")]
     : screen === "details" ? detail(reordered ? offers[store].length - index : index + 1, wrongTotal ? 99 : offers[store].length, { ...offers[store][index], unlabeled })
       : [unlabeled ? node("InsigniaList") : node("", "CouponsList"), ...(overflowStores ? storeRow(offset, scrollY) : stores.map((s, i) => node(`l1-1_${i}-SelectInsigniaLink2`, s))),
-        node("", `Desconto 10 % em Cartão na marca ${stores[store]}`),
+        node("", `Desconto 10 % em Cartão na marca ${offers[store][0].insignia ?? stores[store]}`),
         ...offers[store].map((_, i) => node(`l3-2_${i}-seeDetail`, "Saiba mais"))];
   return {
     taps, swipes, read: async () => read(),
@@ -312,6 +312,15 @@ test("Collection matches the Sol tab to the SOL Natal coupon badge", async () =>
   };
   const coupons = await collectAndroidCoupons(fakeDevice({ secondOffer }));
   assert.ok(coupons.some(coupon => coupon.key === "Sol:18508574:2026-12-03" && coupon.discount === "15%"));
+});
+
+test("Collection matches the note! tab to Note Natal in the list and details", async () => {
+  const secondOffer = {
+    code: "18508628", brand: "note!", insignia: "Note Natal", discount: "15 %",
+    date: "de 6 a 24 de dezembro de 2026",
+  };
+  const coupons = await collectAndroidCoupons(fakeDevice({ secondOffer }));
+  assert.ok(coupons.some(coupon => coupon.key === "note!:18508628:2026-12-06" && coupon.discount === "15%"));
 });
 
 test("Navigation handles a vanished target when the app has already changed screens, with bounded retries", async () => {
