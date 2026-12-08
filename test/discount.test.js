@@ -36,6 +36,9 @@ test("Image recognition confirms missing discount units and rejects mismatched, 
     const capture = name => ({ capture: () => readFile(`test/fixtures/${name}.png`) });
     assert.equal(await readAndroidDiscount(capture("wells-30-captured"), [capturedScreen, capturedImage]), "30 €");
     assert.equal(await readAndroidDiscount(capture("wells-30-account3"), [capturedScreen, capturedImage]), "30 €");
+    const wide = { bounds: "[0,0][263,315]" };
+    assert.equal(await readAndroidDiscount(capture("wells-30-wide-dark"),
+      [{ ...capturedScreen, ...wide }, { ...capturedImage, ...wide }]), "30 €");
     for (const fixture of ["wells-15-captured", "wells-30-altered-unit"])
       await assert.rejects(readAndroidDiscount(capture(fixture), [capturedScreen, capturedImage]), { code: "DISCOUNT_UNCONFIRMED" });
     capturedImage["content-desc"] = "DESCONTO 15.00000000 EM CARTão NA MARCA Wells Ótica";

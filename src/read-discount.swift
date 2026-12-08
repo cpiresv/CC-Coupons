@@ -50,7 +50,7 @@ do {
           CGRect(x: 0, y: 0, width: image.width, height: image.height).contains(rect),
           let cropped = image.cropping(to: rect) else { throw NSError(domain: "DiscountBounds", code: 2) }
     let discount: String
-    if try matchesArtwork(cropped, "wells-30") {
+    if try matchesArtwork(cropped, "wells-30") || matchesArtwork(cropped, "wells-30-wide") {
         discount = "30 €"
     } else if try matchesArtwork(cropped, "wells-15") {
         discount = "15%"
