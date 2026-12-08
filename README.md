@@ -273,3 +273,7 @@ The live check establishes current portal access, not permanent authentication. 
 Manrope font files in `public/fonts/` use the included SIL Open Font License.
 
 Store marks in `public/stores/` identify their respective brands and remain the property of their owners. Sources: [Cartão Continente icon](https://cartaocontinente.pt/PortalCartaoContinente_Resources/img/logo_continente.png), [Galp wordmark](https://www.galp.com/pt/img/logo-galp.png), the inline Wells wordmark on [Wells](https://wells.pt), and the following assets from [Grupo Ibersol](https://www.ibersol.pt/): [Pizza Hut](https://www.ibersol.pt/wp-content/uploads/2018/12/logo_pizzahut.png), [Taco Bell](https://www.ibersol.pt/wp-content/uploads/2025/09/logo_tacobell.png), [KFC](https://www.ibersol.pt/wp-content/uploads/2018/12/logo_kfc.png), and [Pans & Company](https://www.ibersol.pt/wp-content/uploads/2018/12/logo_pans.png). They are not covered by the project's code license.
+
+Grupo Ibersol provides three more restaurant logos. [MiiT](https://www.ibersol.pt/wp-content/uploads/2024/11/logo_miit.png), [Pret A Manger](https://www.ibersol.pt/wp-content/uploads/2024/10/pret_logo_cor_PT.png), [Sol](https://www.ibersol.pt/wp-content/uploads/2018/12/logo_sol.png).
+
+Two wordmarks come directly from the stores. [note!](https://noteonline.pt/cdn/shop/files/logo_HP_NOL_note.png?v=1780066399&width=521), [ZU](https://zu.pt/cdn/shop/files/zu_logo.webp?v=1774430641&width=256).

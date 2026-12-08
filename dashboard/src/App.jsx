@@ -19,6 +19,12 @@ const storeLogos = {
   KFC: "/stores/kfc.png",
   "Pans & Company": "/stores/pans-company.png",
   "Pans&Company": "/stores/pans-company.png",
+  Pans: "/stores/pans-company.png",
+  Sol: "/stores/sol.png",
+  Miit: "/stores/miit.png",
+  PRET: "/stores/pret.png",
+  ZU: "/stores/zu.png",
+  "note!": "/stores/note.png",
 };
 
 const statuses = {

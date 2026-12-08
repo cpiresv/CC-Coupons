@@ -224,11 +224,19 @@ test("Store selection keeps coupons, comparison, history and account filters ali
     assert.deepEqual((await page.locator(".coupon .discount strong").allTextContents()).map(text => text.trim()), ["8 cênt./L", "10 cênt./L", "2 €", "Ver imagem", "2 €"]);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
-    state = { ...state, coupons: [offer("TacoBell", "account-1", "t2"), offer("Pans&Company", "account-2", "pc2")] };
+    const additionalStoreLogos = [
+      ["TacoBell", "taco-bell"], ["Pans&Company", "pans-company"], ["Pans", "pans-company"],
+      ["Sol", "sol"], ["Miit", "miit"], ["PRET", "pret"], ["ZU", "zu"], ["note!", "note"],
+    ];
+    state = { ...state, coupons: additionalStoreLogos.map(([brand]) => offer(brand, "account-1", brand)) };
     await page.reload();
     await page.getByRole("heading", { name: "TacoBell · 1 cupão", exact: true }).waitFor();
-    assert.equal(await stores.getByRole("button", { name: /^TacoBell/ }).locator("img").getAttribute("src"), "/stores/taco-bell.png");
-    assert.equal(await stores.getByRole("button", { name: /^Pans&Company/ }).locator("img").getAttribute("src"), "/stores/pans-company.png");
+    for (const [brand, filename] of additionalStoreLogos) {
+      const button = stores.getByRole("button", { name: `${brand}: novos cupões`, exact: true });
+      const image = button.locator("img");
+      assert.equal(await image.getAttribute("src"), `/stores/${filename}.png`);
+      await image.evaluate((img) => img.decode());
+    }
 
     state = { ...state, coupons: [offer("Galp", "account-3", "g1")] };
     await page.reload();

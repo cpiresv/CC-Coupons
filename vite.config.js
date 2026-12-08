@@ -12,6 +12,7 @@ export default defineConfig({
     generateBundle(_options, bundle) {
       const publicDir = path.join(root, "public");
       const files = readdirSync(publicDir, { recursive: true })
+        .filter((file) => !file.split(path.sep).some((part) => part.startsWith(".")))
         .filter((file) => statSync(path.join(publicDir, file)).isFile()).sort();
       const source = readFileSync(path.join(root, "dashboard/sw.js"), "utf8");
       const hash = createHash("sha256").update(source);
