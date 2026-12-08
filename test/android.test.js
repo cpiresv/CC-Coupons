@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { androidTarget, collectAndroidCoupons, couponBackPoint, couponNavigationSwipe, couponTapRange, layoutNodes, parseAndroidCoupon, waitForAndroid } from "../src/android.js";
+import { createHash } from "node:crypto";
+import { androidAccountFingerprint, androidTarget, collectAndroidCoupons, couponBackPoint, couponNavigationSwipe, couponTapRange, layoutNodes, parseAndroidCoupon, readAndroidAccountFingerprint, selectAndroidUser, waitForAndroid } from "../src/android.js";
 import { openStore, saveSnapshot, dashboardData } from "../src/storage.js";
 import { CheckError } from "../src/extraction.js";
 
 test("Every Android account has separate device storage and port; Account 3 retains its existing target", () => {
-  const targets = [1, 2, 3].map((id) => androidTarget(`account-${id}`));
+  const targets = [1, 2, 3].map((id) => androidTarget(`account-${id}`, ""));
   for (const key of ["port", "serial", "avd", "profile"])
     assert.equal(new Set(targets.map((target) => target[key])).size, 3);
   assert.equal(targets[2].serial, "emulator-5556");
@@ -16,7 +17,75 @@ test("Every Android account has separate device storage and port; Account 3 reta
     assert.throws(() => androidTarget(invalid), { code: "INVALID_ACCOUNT" });
 });
 
+test("Shared Android accounts use one device with three distinct users", () => {
+  const targets = [1, 2, 3].map(id => androidTarget(`account-${id}`, "0,10,11"));
+  const { user, ...device } = targets[2];
+  assert.equal(device.serial, "emulator-5572");
+  assert.equal(device.avd, "cc_coupons_shared");
+  assert.ok(device.profile.endsWith("/android/shared.avd"));
+  assert.equal(user, "11");
+  assert.deepEqual(targets.map(target => target.user), ["0", "10", "11"]);
+  for (const { user, ...target } of targets) assert.deepEqual(target, device);
+  for (const invalid of ["0,1", "0,10,10", "0,10,010", "0,ten,11"])
+    assert.throws(() => androidTarget("account-1", invalid), { code: "ANDROID_SETUP_REQUIRED" });
+});
+
+test("Shared Android switches to the assigned user and rejects an unexpected foreground user", async () => {
+  let current = "0";
+  let dismissed = false;
+  const adb = async ([shell, service, command, id]) => {
+    assert.equal(shell, "shell");
+    if (service === "pm" && command === "list")
+      return "Users:\r\n\tUserInfo{0:Owner:4c13} running\r\n\tUserInfo{12:cc-coupons-account-1:400}\r\n";
+    if (command === "get-current-user") return `${current}\r\n`;
+    if (command === "switch-user") current = id;
+    else if (command === "dismiss-keyguard") dismissed = true;
+    else if (command === "get-started-user-state") {
+      assert.equal(id, "12");
+      assert.equal(dismissed, true);
+      return "RUNNING_UNLOCKED\r\n";
+    } else assert.fail(command);
+  };
+  await assert.rejects(selectAndroidUser(adb, "13"), { code: "ANDROID_SETUP_REQUIRED" });
+  const active = await selectAndroidUser(adb, "12");
+  assert.equal(active.id, "12");
+  await active.assertCurrent();
+  current = "0";
+  await assert.rejects(active.assertCurrent(), { code: "ANDROID_DEVICE_MISMATCH" });
+});
+
 const node = (id, text, extra = {}) => ({ "resource-id": id, text, ...extra });
+
+test("Android identity requires a unique account number in the profile and returns to Home", async () => {
+  const number = node(undefined, "1234567890123");
+  const section = node("Client_AccountNumber", "", { children: [
+    node("b5-Accountnumber", "", { children: [number] }),
+  ] });
+  const avatar = node("UserAvatar_Homepage", "");
+  const back = node("b2-b1-Back", "Voltar página anterior");
+  const expected = createHash("sha256").update(number.text).digest("hex");
+  assert.equal(androidAccountFingerprint([section, number]), expected);
+  assert.equal(androidAccountFingerprint([number]), null);
+  assert.equal(androidAccountFingerprint([section, section]), null);
+  assert.equal(androidAccountFingerprint([{ ...section, hidden: true }]), null);
+  assert.equal(androidAccountFingerprint([{ ...section, children: [number, number] }]), null);
+  let screen = [node("ChristmasCalendar", "")];
+  const tapped = [];
+  const device = {
+    async back() { screen = [avatar]; },
+    async waitFor(predicate) {
+      assert.ok(predicate(screen));
+      return screen;
+    },
+    async tap(target) {
+      tapped.push(target);
+      screen = target === avatar ? [section, back] : [avatar];
+    },
+  };
+  assert.equal(await readAndroidAccountFingerprint(device), expected);
+  assert.deepEqual(tapped, [avatar, back]);
+});
+
 test("Readiness waits recover temporary reader failures without restarting Android", async () => {
   const rootError = Object.assign(new CheckError("ANDROID_UNAVAILABLE"), { cause: { stderr: "Could not obtain layout root\n" } });
   const screen = [node("b30-CouponsLink", "Cupões")];

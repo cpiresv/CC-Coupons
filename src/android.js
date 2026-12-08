@@ -1,30 +1,61 @@
 import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, open, readFile, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readFile, rename, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { dataDir, root } from "./config.js";
+import { selectAccounts, dataDir, root } from "./config.js";
 import { lisbonParts, parseDateRange } from "./dates.js";
 import { CheckError } from "./extraction.js";
 import { readAndroidBalance } from "./balance.js";
 import { readAndroidDiscount } from "./discount.js";
 
 const execute = promisify(execFile);
-const activity = "pt.continente.ContinenteTelemovel/.MainActivity";
+const app = "pt.continente.ContinenteTelemovel";
+const activity = `${app}/.MainActivity`;
+const identitiesPath = path.join(dataDir, "android", "account-identities.json");
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const label = (node) => node.text || node["content-desc"] || "";
 const missingTarget = (error) => error.code === "ANDROID_UNAVAILABLE" &&
   /No matching elements/.test(error.cause?.stderr || "");
 
-export function androidTarget(accountId) {
-  const port = { "account-1": 5558, "account-2": 5560, "account-3": 5556 }[accountId];
-  if (!Number.isInteger(port)) throw new CheckError("INVALID_ACCOUNT");
+export function androidTarget(accountId, sharedUsers = process.env.ANDROID_SHARED_USERS) {
+  const dedicatedPort = { "account-1": 5558, "account-2": 5560, "account-3": 5556 }[accountId];
+  if (!Number.isInteger(dedicatedPort)) throw new CheckError("INVALID_ACCOUNT");
+  const users = sharedUsers ? sharedUsers.split(",") : [];
+  if (sharedUsers && (users.length !== 3 || new Set(users).size !== 3 ||
+      users.some(id => !/^(?:0|[1-9]\d{0,8})$/.test(id))))
+    throw new CheckError("ANDROID_SETUP_REQUIRED");
+  const port = sharedUsers ? 5572 : dedicatedPort;
+  const device = sharedUsers ? "shared" : accountId;
   return {
     port: String(port), serial: `emulator-${port}`,
-    avd: `cc_coupons_${accountId.replaceAll("-", "_")}`,
-    profile: path.join(dataDir, "android", `${accountId}.avd`),
+    avd: `cc_coupons_${device.replaceAll("-", "_")}`,
+    profile: path.join(dataDir, "android", `${device}.avd`),
+    ...(sharedUsers && { user: users[Number(accountId.at(-1)) - 1] }),
   };
+}
+
+export async function selectAndroidUser(adb, id) {
+  const users = await adb(["shell", "pm", "list", "users"]);
+  if (![...users.matchAll(/^\s*UserInfo\{(\d+):/gm)].some(([, user]) => user === id))
+    throw new CheckError("ANDROID_SETUP_REQUIRED");
+  const isCurrent = async () => (await adb(["shell", "am", "get-current-user"], 5000)).trim() === id;
+  if (!await isCurrent()) await adb(["shell", "am", "switch-user", id]);
+  const until = Date.now() + 45000;
+  while (Date.now() < until) {
+    if (await isCurrent()) {
+      await adb(["shell", "wm", "dismiss-keyguard"]);
+      const state = await adb(["shell", "am", "get-started-user-state", id], 5000).catch(() => "");
+      if (state.trim() === "RUNNING_UNLOCKED")
+        return { id, async assertCurrent() {
+          if (!await isCurrent()) throw new CheckError("ANDROID_DEVICE_MISMATCH");
+        } };
+    }
+    await pause(500);
+  }
+  throw new CheckError("TIMEOUT");
 }
 
 export function layoutNodes(tree) {
@@ -267,10 +298,72 @@ export async function waitForAndroid(device, predicate, { timeout = 45000, manua
 const visible = n => !n.hidden && !n["off-screen"];
 const calendarScreen = ns => ns.some(n => visible(n) && n["resource-id"] === "ChristmasCalendar");
 const home = ns => ns.some(n => visible(n) && n["resource-id"]?.endsWith("-CouponsLink"));
+const accountAvatar = n => visible(n) && n["resource-id"] === "UserAvatar_Homepage";
 const bannerContainer = n => visible(n) && n["resource-id"]?.endsWith("-XmasContent");
 const adventBanner = n => bannerContainer(n) &&
   n.children?.some(child => visible(child) && child.interactions?.includes("CLICKABLE") &&
     /^Natal Cartão Contin?ente - Descobrir o prémio$/u.test(label(child)));
+
+export function androidAccountFingerprint(nodes) {
+  const sections = nodes.filter(n => visible(n) && n["resource-id"] === "Client_AccountNumber");
+  if (sections.length !== 1) return null;
+  const numbers = layoutNodes(sections[0].children ?? []).filter(n => visible(n) && /^\d{13}$/.test(label(n)));
+  if (numbers.length !== 1) return null;
+  return createHash("sha256").update(label(numbers[0])).digest("hex");
+}
+
+export async function readAndroidAccountFingerprint(device) {
+  let nodes = await device.waitFor(ns => ns.some(accountAvatar) || calendarScreen(ns), { timeout: 90000 });
+  if (calendarScreen(nodes)) {
+    await device.back();
+    nodes = await device.waitFor(ns => ns.some(accountAvatar) && !calendarScreen(ns));
+  }
+  const profile = await navigate(device, nodes, nodes.find(accountAvatar), ns => !!androidAccountFingerprint(ns));
+  const fingerprint = androidAccountFingerprint(profile);
+  const back = profile.find(n => visible(n) && n["resource-id"]?.endsWith("-Back") && label(n) === "Voltar página anterior");
+  if (!back) throw new CheckError("LAYOUT_CHANGED");
+  await navigate(device, profile, back, ns => ns.some(accountAvatar) || calendarScreen(ns));
+  return fingerprint;
+}
+
+async function readAndroidIdentities() {
+  try {
+    const identities = JSON.parse(await readFile(identitiesPath, "utf8").catch(error => {
+      if (error.code !== "ENOENT") throw error;
+      return "{}";
+    }));
+    if (!identities || typeof identities !== "object" || Array.isArray(identities)) throw Error();
+    const entries = Object.entries(identities);
+    if (entries.some(([id, value]) => !/^account-[123]$/.test(id) || typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value)) ||
+        new Set(Object.values(identities)).size !== entries.length) throw Error();
+    return identities;
+  } catch { throw new CheckError("ANDROID_SETUP_REQUIRED"); }
+}
+
+export async function recordAndroidIdentities(accountId, onAccount = () => {}) {
+  const identities = await readAndroidIdentities();
+  for (const { id } of selectAccounts(accountId)) {
+    onAccount(id);
+    for (let attempt = 0; ; attempt++) {
+      let device;
+      try {
+        device = await openAndroid(id, { sharedUsers: "" });
+        identities[id] = await readAndroidAccountFingerprint(device);
+        if (new Set(Object.values(identities)).size !== Object.keys(identities).length)
+          throw new CheckError("ANDROID_ACCOUNT_MISMATCH");
+        break;
+      } catch (error) {
+        if (attempt === 2 || !["NETWORK_ERROR", "TIMEOUT", "ANDROID_UNAVAILABLE"].includes(error.code)) throw error;
+      } finally { await device?.close(); }
+    }
+    const temporary = await mkdtemp(path.join(path.dirname(identitiesPath), ".identities-"));
+    try {
+      const staged = path.join(temporary, "identities.json");
+      await writeFile(staged, JSON.stringify(identities) + "\n", { mode: 0o600 });
+      await rename(staged, identitiesPath);
+    } finally { await rm(temporary, { recursive: true, force: true }); }
+  }
+}
 
 function adventDay(now) {
   const { year, month, day } = lisbonParts(now);
@@ -337,8 +430,10 @@ export async function readWithAdventCalendar(device, readAccount, onReward, now)
   }
 }
 
-export async function openAndroid(accountId, { headed = false } = {}) {
-  const { port, serial, avd, profile } = androidTarget(accountId);
+export async function openAndroid(accountId, { headed = false, sharedUsers } = {}) {
+  const { port, serial, avd, profile, user } = androidTarget(accountId, sharedUsers);
+  const expected = user && (await readAndroidIdentities())[accountId];
+  if (user && !expected) throw new CheckError("ANDROID_SETUP_REQUIRED");
   const sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || path.join(os.homedir(), "Library/Android/sdk");
   const adbPath = path.join(sdk, "platform-tools/adb");
   const cli = path.join(sdk, "cmdline-tools/latest/bin/android");
@@ -364,6 +459,8 @@ export async function openAndroid(accountId, { headed = false } = {}) {
   };
   const adb = (args, timeout) => run(adbPath, ["-s", serial, ...args], timeout);
   const android = (args) => run(cli, ["--no-metrics", `--sdk=${sdk}`, ...args]);
+  const isListed = async () => (await run(adbPath, ["devices"], 5000))
+    .split("\n").some(line => line.startsWith(`${serial}\t`));
   const close = async () => {
     if (owned) {
       if (verified) {
@@ -372,15 +469,18 @@ export async function openAndroid(accountId, { headed = false } = {}) {
       }
       else child?.kill("SIGTERM");
       const until = Date.now() + 20000;
-      while (child && child.exitCode === null && child.signalCode === null && Date.now() < until) await pause(250);
+      while (Date.now() < until) {
+        const exited = child.exitCode !== null || child.signalCode !== null;
+        if (exited && (!verified || !await isListed().catch(() => true))) break;
+        await pause(250);
+      }
     }
     await rm(temporary, { recursive: true, force: true });
   };
   try {
-    const devices = await run(adbPath, ["devices"]);
-    if (headed && devices.split("\n").some((line) => line.startsWith(`${serial}\t`)))
-      throw new CheckError("ANDROID_DEVICE_BUSY");
-    if (!devices.split("\n").some((line) => line.startsWith(`${serial}\t`))) {
+    const isOpen = await isListed();
+    if (isOpen && (headed || user)) throw new CheckError("ANDROID_DEVICE_BUSY");
+    if (!isOpen) {
       const log = await open(path.join(directory, `${accountId}-emulator.log`), "a", 0o600);
       try {
         // Separate virtual networks avoid shared Wi-Fi conflicts between accounts.
@@ -400,23 +500,33 @@ export async function openAndroid(accountId, { headed = false } = {}) {
     if ((await adb(["emu", "avd", "name"])).split(/\r?\n/)[0] !== avd)
       throw new CheckError("ANDROID_DEVICE_MISMATCH");
     verified = true;
-    if (!(await adb(["shell", "pm", "list", "packages", "pt.continente.ContinenteTelemovel"])).includes("package:pt.continente.ContinenteTelemovel"))
-      throw new CheckError("ANDROID_SETUP_REQUIRED");
     await adb(["shell", "input", "keyevent", "KEYCODE_WAKEUP"]);
     await adb(["shell", "svc", "power", "stayon", "true"]);
-    await adb(["shell", "am", "force-stop", "pt.continente.ContinenteTelemovel"]);
-    await adb(["shell", "am", "start", "-n", activity]);
+    const activeUser = await selectAndroidUser(adb, user ?? "0");
+    const userArgs = ["--user", activeUser.id];
+    if (!(await adb(["shell", "pm", "list", "packages", ...userArgs, app])).split(/\r?\n/).includes(`package:${app}`))
+      throw new CheckError("ANDROID_SETUP_REQUIRED");
+    await activeUser.assertCurrent();
+    await adb(["shell", "am", "force-stop", ...userArgs, app]);
+    await adb(["shell", "am", "start", ...userArgs, "-n", activity]);
     const device = {
       source: "android", close,
+      async back() {
+        await activeUser.assertCurrent();
+        await adb(["shell", "input", "keyevent", "KEYCODE_BACK"]);
+      },
       async read() {
+        await activeUser.assertCurrent();
         const filename = path.join(temporary, `${++sequence}.json`);
         await android(["layout", "--no-idle", "--full", `--device=${serial}`, `--output=${filename}`]);
+        await activeUser.assertCurrent();
         const raw = await readFile(filename, "utf8");
         if (raw.length > 10 * 1024 * 1024) throw new CheckError("LAYOUT_CHANGED");
         return layoutNodes(JSON.parse(raw));
       },
       waitFor: (predicate, options) => waitForAndroid(device, predicate, options),
       async tap(node, nodes) {
+        await activeUser.assertCurrent();
         if (node?.["content-desc"] === "fechar avaliação" && node.interactions?.includes("CLICKABLE") && !node.hidden && !node["off-screen"])
           return android(["input", `--device=${serial}`, "tap", "--wait=10000", "desc=/^fechar avaliação$/,clickable=true"]);
         if (!node || !/^[\w:/-]+$/.test(node["resource-id"] || "")) throw new CheckError("LAYOUT_CHANGED");
@@ -434,15 +544,19 @@ export async function openAndroid(accountId, { headed = false } = {}) {
             swipe = couponNavigationSwipe(nodes, id);
           }
           if (!swipe) break;
+          await activeUser.assertCurrent();
           await adb(["shell", "input", "touchscreen", "swipe", ...swipe.map(String), "1000"]);
           nodes = undefined;
         }
+        await activeUser.assertCurrent();
         const point = couponBackPoint(nodes?.find((n) => n["resource-id"] === id));
         if (point) return adb(["shell", "input", "touchscreen", "tap", ...point.map(String)]);
         await android(["input", `--device=${serial}`, "tap", "--wait=10000", `id=/^${node["resource-id"].replaceAll("/", "\\/")}$/`]);
       },
       async capture() {
+        await activeUser.assertCurrent();
         const { stdout } = await execute(adbPath, ["-s", serial, "exec-out", "screencap", "-p"], { env, encoding: "buffer", timeout: 10000, maxBuffer: 8 * 1024 * 1024 });
+        await activeUser.assertCurrent();
         return stdout;
       },
       async dismissChristmasPromotion() {
@@ -455,10 +569,18 @@ export async function openAndroid(accountId, { headed = false } = {}) {
           point = JSON.parse(stdout);
         } catch { return false; }
         if (!point) return false;
+        await activeUser.assertCurrent();
         await adb(["shell", "input", "touchscreen", "tap", ...point.map(String)]);
         return true;
       },
     };
+    if (user) {
+      device.verifyAccount = async () => {
+        if (await readAndroidAccountFingerprint(device) !== expected)
+          throw new CheckError("ANDROID_ACCOUNT_MISMATCH");
+      };
+      if (!headed) await device.verifyAccount();
+    }
     return device;
   } catch (error) {
     await close();
@@ -512,6 +634,11 @@ export async function authenticateAndroid(accountId, onReady = () => {}) {
   const device = await openAndroid(accountId, { headed: true });
   try {
     onReady();
-    await device.waitFor((ns) => ns.some((n) => /-CouponsLink$/.test(n["resource-id"] || "")), { timeout: 15 * 60 * 1000, manualLogin: true });
+    const ready = device.verifyAccount
+      ? ns => (ns.some(accountAvatar) || calendarScreen(ns)) &&
+          ns.some(n => visible(n) && /-(CouponsLink|coupons_label)$/.test(n["resource-id"] ?? "") && label(n) === "Cupões")
+      : ns => ns.some(n => /-CouponsLink$/.test(n["resource-id"] || ""));
+    await device.waitFor(ready, { timeout: 15 * 60 * 1000, manualLogin: true });
+    await device.verifyAccount?.();
   } finally { await device.close(); }
 }

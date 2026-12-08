@@ -1,6 +1,6 @@
 # CC Coupons
 
-A local monitor for three Cartão Continente accounts. Each account uses the official Android app in its own dedicated Google emulator. Previous Chrome profiles remain preserved locally. All three share SQLite history, Telegram notifications, an Express API, and a Portuguese React dashboard.
+A local monitor for three Cartão Continente accounts. Each account uses the official Android app with its own Android user data. The monitor supports one Google emulator with three Android users or a dedicated emulator per account. All three share SQLite history, Telegram notifications, an Express API, and a Portuguese React dashboard.
 
 ## Requirements
 
@@ -102,7 +102,7 @@ It opens each store's list entries individually, including upcoming coupons, and
 
 The fixed Back button uses its verified screen position for a direct tap, avoiding another element lookup. Missing or invalid positions fall back to the Android reader's selector lookup. Scrolling links keep selector-based taps because their reported positions can lag behind the app's transitions. Every navigation still validates the resulting screen.
 
-Each device uses Android 16 Google Play ARM64, 3 GB RAM, and two CPU cores. Device names, ports, and storage are fixed per account:
+Each device uses Android 16 Google Play ARM64, 3 GB RAM, and two CPU cores. In dedicated mode, device names, ports, and storage are fixed per account:
 
 | Account | Device | Port | Storage |
 | --- | --- | --- | --- |
@@ -110,7 +110,7 @@ Each device uses Android 16 Google Play ARM64, 3 GB RAM, and two CPU cores. Devi
 | 2 | `cc_coupons_account_2` | 5560 | `data/android/account-2.avd/` |
 | 3 | `cc_coupons_account_3` | 5556 | `data/android/account-3.avd/` |
 
-Each AVD definition must point to its own directory under the configured data directory. Set each device’s system language to **Português (Portugal)**. After the first Continente login, also open the profile icon → **Definições** → **Idioma** and select **Português**. The app has its own language preference; changing Android alone can leave English dates and discount labels. The coupon reader validates Portuguese labels. Git ignores this signed-in device storage. Install [Cartão Continente from Google Play](https://play.google.com/store/apps/details?id=pt.continente.ContinenteTelemovel) and sign into the matching Continente account inside each emulator. Accounts 1 and 2 were created from fresh device storage; their official app packages came from the Google Play installation, without copying account data. Do not copy another account's device storage or use **Wipe Data**.
+Each Android Virtual Device (AVD) definition must point to its own directory under the configured data directory. Set Android to **Português (Portugal)** for each user. After signing in to Continente, open the profile icon → **Definições** → **Idioma** and select **Português**. The app has a separate language preference. The coupon reader validates Portuguese labels. Install [Cartão Continente from Google Play](https://play.google.com/store/apps/details?id=pt.continente.ContinenteTelemovel) and sign in to the matching account.
 
 The SDK defaults to `~/Library/Android/sdk`. Set `ANDROID_HOME` or `ANDROID_SDK_ROOT` for another location. The collector requires `platform-tools/adb`, `emulator/emulator`, and `cmdline-tools/latest/bin/android`. It uses `JAVA_HOME` when set, otherwise the Homebrew OpenJDK installation. Configure these variables in `.env` when the daily job also needs them.
 
@@ -123,11 +123,24 @@ Dashboard, CLI, and scheduled checks process the selected accounts one at a time
 
 The monitor uses host graphics (`-gpu host`). Automatic graphics selection used SwiftShader software rendering for hidden emulators on this Mac, adding substantial CPU load during parallel checks.
 
-If a device is already open, checks reuse it and leave it open. Do not interact with it during a check. The collector checks the device identity before accessing the app. Close an existing emulator before running the login command, or sign in there and run a check.
+In dedicated mode, checks can reuse an open device and leave it running. Shared mode requires a closed emulator at the start of each operation. The collector checks the device identity before accessing the app.
 
 Emulators started by the monitor use separate virtual networks (`-feature -WiFiPacketStream`), avoiding connection timeouts seen with these devices on the shared Wi-Fi network. This uses Android’s documented [isolated networking mode](https://developer.android.com/studio/run/emulator-networking-interconnect).
 
-Cold starts use `-no-snapshot`, preserving installed apps and authentication data. The collector flushes Android storage before shutting down a device it started. Quick Boot previously restored a blank sign-in screen. Local commands disable wireless discovery with `ADB_MDNS=0` because the installed ADB discovery service crashed on this Mac. These settings do not change regular Chrome. Every account keeps separate Android storage.
+Cold starts use `-no-snapshot`, preserving installed apps and authentication data. The collector flushes Android storage before shutting down a device it started. Quick Boot previously restored a blank sign-in screen. Local commands disable wireless discovery with `ADB_MDNS=0` because the installed ADB discovery service crashed on this Mac.
+
+### Migrate to one emulator
+
+Shared mode uses `cc_coupons_shared` on port `5572`. Set `ANDROID_SHARED_USERS` to three distinct Android user IDs in account order. The owner has ID `0`.
+
+1. Run `node src/cli.js android-identities` while the three dedicated devices still have their original sessions. This saves account number hashes in the private data directory.
+2. Create `cc_coupons_shared` with the same Android 16 Google Play ARM64 system image. Set its storage directory to `data/android/shared.avd` and allocate 8 GiB of internal storage before its first boot.
+3. Start the shared device on port `5572` and install the official app for the owner. Verify that `adb -s emulator-5572 shell pm get-max-users` reports at least three.
+4. Create two secondary users with `adb -s emulator-5572 shell pm create-user`. For each returned ID, run `adb -s emulator-5572 shell cmd package install-existing --user ID pt.continente.ContinenteTelemovel`. Close the emulator.
+5. Run `ANDROID_SHARED_USERS=0,10,11 npm run login -- account-1` with the actual IDs. Repeat for `account-2` and `account-3`. Sign in to the corresponding Continente account in each window and select Portuguese.
+6. Run `ANDROID_SHARED_USERS=0,10,11 npm run check` with the actual IDs to verify cold starts. Set the same value in `.env` and restart the dashboard server after successful checks.
+
+The collector verifies the Android user and the Continente account number before reading data, opening a card, or claiming an Advent reward. Back up the dedicated devices before reclaiming their disk space. To return to dedicated mode, restore their storage, remove `ANDROID_SHARED_USERS`, and restart the dashboard server.
 
 While waiting for a screen, temporary reader timeouts and missing layout roots retry within the readiness deadline without rebooting the device. The `CECE001` and `OEAE001` dialogs and the “Ocorreu um erro!” and “Sem ligação à internet” offline screens share a limit of two “Tentar Novamente” attempts within that deadline. Persistent failures still use the bounded account retry policy.
 
