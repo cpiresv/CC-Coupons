@@ -297,6 +297,59 @@ test("Ambiguous Telegram delivery is retained for review without blind retries",
     db.close();
   }
 });
+test("Telegram sends all pending coupons as one digest and groups shared coupons across accounts", async () => {
+  const db = openStore(":memory:");
+  try {
+    const two = db.prepare("SELECT name FROM accounts WHERE id='account-2'").get().name;
+    const shared = coupon();
+    const own = coupon({ key: "Wells:10000002:2026-10-26", brand: "Wells", code: "10000002", discount: "15%", description: "NA WELLS" });
+    for (const id of ["account-1", "account-2", "account-3"]) saveSnapshot(db, id, [shared], now);
+    saveSnapshot(db, "account-2", [shared, own], now);
+    recordFailure(db, "account-3", "AUTH_REQUIRED", now);
+    const bodies = [];
+    const fetchImpl = async (_url, { body }) => {
+      bodies.push(JSON.parse(body));
+      return { ok: true, json: async () => ({ ok: true }) };
+    };
+    assert.deepEqual(await flushNotifications(db, { token: "test", chatId: "1", fetchImpl, now }), { configured: true, sent: 1 });
+    assert.equal(bodies.length, 1);
+    const { text } = bodies[0];
+    assert.equal(text.match(/Código 10000001/g).length, 1);
+    assert.match(text, /Código 10000001[^]*\nTodas as contas/);
+    assert.match(text, new RegExp(`Código 10000002[^]*\\n${two}(\\n|$)`));
+    assert.match(text, /Avisos[^]*Autenticação manual necessária/);
+    assert.match(text, /Novos cupões: 2/);
+    assert.ok(text.indexOf("Avisos") < text.indexOf("Novos cupões\n"));
+    assert.deepEqual(db.prepare("SELECT DISTINCT state FROM outbox").all().map((r) => r.state), ["sent"]);
+    await flushNotifications(db, { token: "test", chatId: "1", fetchImpl, now });
+    assert.equal(bodies.length, 1);
+  } finally {
+    db.close();
+  }
+});
+test("A digest over Telegram's size limit splits into several messages without losing coupons", async () => {
+  const db = openStore(":memory:");
+  try {
+    const many = Array.from({ length: 60 }, (_, i) => coupon({
+      key: `Continente:2${String(i).padStart(7, "0")}:2026-10-26`,
+      code: `2${String(i).padStart(7, "0")}`,
+      description: `CUPÃO DE TESTE NÚMERO ${i} COM UMA DESCRIÇÃO SUFICIENTEMENTE LONGA PARA OCUPAR ESPAÇO`,
+    }));
+    saveSnapshot(db, "account-1", many, now);
+    const texts = [];
+    const fetchImpl = async (_url, { body }) => {
+      texts.push(JSON.parse(body).text);
+      return { ok: true, json: async () => ({ ok: true }) };
+    };
+    await flushNotifications(db, { token: "test", chatId: "1", fetchImpl, now });
+    assert.ok(texts.length > 1);
+    assert.ok(texts.every((text) => text.length <= 3900));
+    for (const c of many) assert.equal(texts.join("\n").split(`Código ${c.code}`).length, 2);
+    assert.match(texts[1], /^Cupões Continente \(continuação\)\n\n🆕 Novos cupões/);
+  } finally {
+    db.close();
+  }
+});
 test("Missing Telegram configuration leaves queued messages unsent", async () => {
   const db = openStore(":memory:");
   try {

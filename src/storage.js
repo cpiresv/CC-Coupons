@@ -15,12 +15,14 @@ export function openStore(filename = path.join(dataDir, "coupons.sqlite")) {
     CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, name TEXT NOT NULL, auth TEXT NOT NULL DEFAULT 'unknown', last_success TEXT, last_attempt TEXT, failures INTEGER NOT NULL DEFAULT 0, error TEXT, episode INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS coupons (account_id TEXT NOT NULL REFERENCES accounts(id), key TEXT NOT NULL, payload TEXT NOT NULL, fingerprint TEXT NOT NULL, present INTEGER NOT NULL, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, changed_at TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(account_id,key));
     CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id), coupon_key TEXT NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL, payload TEXT NOT NULL, previous TEXT);
-    CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, message TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, sent_at TEXT, error TEXT);
+    CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, message TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, sent_at TEXT, error TEXT, payload TEXT);
     CREATE TABLE IF NOT EXISTS operation_lock (id INTEGER PRIMARY KEY CHECK(id=1), pid INTEGER NOT NULL, owner TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS card_sessions (account_id TEXT PRIMARY KEY REFERENCES accounts(id), expires_at INTEGER NOT NULL, image BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS account_balances (account_id TEXT PRIMARY KEY REFERENCES accounts(id), cents INTEGER CHECK(cents>=0), checked_at TEXT, error INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS balance_changes (id INTEGER PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id), previous_cents INTEGER NOT NULL CHECK(previous_cents>=0), cents INTEGER NOT NULL CHECK(cents>=0 AND cents<>previous_cents), checked_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
+  if (!db.prepare("PRAGMA table_info(outbox)").all().some((column) => column.name === "payload"))
+    db.exec("ALTER TABLE outbox ADD COLUMN payload TEXT");
   if (filename !== ":memory:") chmodSync(filename, 0o600);
   for (const a of accounts)
     db.prepare(
@@ -44,10 +46,15 @@ export function fingerprint(coupon) {
   if (!coupon.discount) fields.imageUrl = imageUrl;
   return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
 }
-export function enqueue(db, id, message, now = new Date()) {
+export function enqueue(db, id, message, now = new Date(), payload = null) {
   db.prepare(
-    "INSERT OR IGNORE INTO outbox(id,message,created_at) VALUES(?,?,?)",
-  ).run(id, message.slice(0, 3900), now.toISOString());
+    "INSERT OR IGNORE INTO outbox(id,message,created_at,payload) VALUES(?,?,?,?)",
+  ).run(id, message.slice(0, 3900), now.toISOString(), payload && JSON.stringify(payload));
+}
+// The digest groups the same coupon across accounts by these fields.
+function couponNotice(kind, account, c, extra = {}) {
+  const { brand, discount, description, startDate, endDate, code } = c;
+  return { kind, account, coupon: { brand, discount, description, startDate, endDate, code }, ...extra };
 }
 export function saveBalance(db, accountId, balance) {
   if (balance === null) {
@@ -107,6 +114,7 @@ export function saveSnapshot(db, accountId, coupons, now = new Date()) {
           `event:${info.lastInsertRowid}`,
           `${account.name} · ${kind === "changed" ? "Cupão alterado" : "Novo cupão"}\n${c.brand} · ${c.discount || "Desconto na imagem"}\n${c.description}\n${c.startDate} → ${c.endDate}\nCódigo: ${c.code}`,
           now,
+          couponNotice(kind === "changed" ? "changed" : "new", account.name, c),
         );
       return revision;
     };
@@ -144,6 +152,7 @@ export function saveSnapshot(db, accountId, coupons, now = new Date()) {
           `expiry:${accountId}:${c.key}:${c.endDate}`,
           `${account.name} · Expira em 48 horas\n${c.brand} · ${c.discount || "Desconto na imagem"}\n${c.description}\nVálido até ${c.endDate}\nCódigo: ${c.code}`,
           now,
+          couponNotice("expiry", account.name, c),
         );
     }
     for (const old of previous.values())
@@ -216,6 +225,7 @@ export function queueSavedExpiryReminders(db, now = new Date()) {
         `expiry:${row.account_id}:${c.key}:${c.endDate}`,
         `${row.name} · Expira em 48 horas\n${c.brand} · ${c.discount || "Desconto na imagem"}\n${c.description}\nVálido até ${c.endDate}\nÚltimo registo confirmado: ${row.last_seen}. A verificação mais recente falhou; confirme a disponibilidade no portal.`,
         now,
+        couponNotice("expiry", row.name, c, { unconfirmed: true }),
       );
   }
 }
