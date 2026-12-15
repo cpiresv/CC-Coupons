@@ -191,7 +191,7 @@ function Comparison({ coupons, accounts }) {
     (group.accounts[c.accountId] ??= []).push(c);
   }
   return (
-    <div className="comparison">
+    <div className="comparison" data-count={accounts.length} style={{ "--account-count": accounts.length }}>
       <div className="compare-row compare-heading">
         <span>Oferta e validade</span>
         {accounts.map((a) => (
@@ -493,7 +493,7 @@ export default function App() {
         )}
         {data && (
           <>
-            <section className="accounts" aria-label="Estado das contas">
+            <section className="accounts" aria-label="Estado das contas" data-count={data.accounts.length} style={{ "--account-count": data.accounts.length }}>
               {data.accounts.map((a) => (
                 <div className="account" key={a.id}>
                   <div className="account-title">

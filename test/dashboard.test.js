@@ -248,6 +248,29 @@ test("Store selection keeps coupons, comparison, history and account filters ali
     assert.equal(await stores.count(), 0);
     await page.getByRole("button", { name: "Comparar contas", exact: true }).click();
     await page.getByText("As ofertas aparecerão aqui após a primeira verificação.").waitFor();
+
+    state = {
+      ...state,
+      accounts: [...state.accounts, { ...state.accounts[0], id: "account-4", name: "Conta 4" }],
+      coupons: [offer("Continente", "account-4", "c4")],
+    };
+    await page.reload();
+    await page.getByRole("button", { name: "Usar cartão de Conta 4", exact: true }).waitFor();
+    await page.getByLabel("Filtros", { exact: true }).click();
+    await page.getByRole("combobox", { name: /^Conta/ }).selectOption("account-4");
+    await page.getByRole("heading", { name: "Continente · 1 cupão" }).waitFor();
+    await page.getByRole("button", { name: "Comparar contas", exact: true }).click();
+    const accountStrip = page.locator(".accounts");
+    const comparison = page.locator(".compare-row").filter({ has: page.locator(".compare-value") });
+    const columns = (grid) => grid.evaluate(element => getComputedStyle(element).gridTemplateColumns.split(" ").length);
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await columns(accountStrip), 2);
+    assert.equal(await columns(comparison), 2);
+    await comparison.locator(".compare-value").filter({ hasText: "Conta 4" }).getByRole("img", { name: "Disponível" }).waitFor();
+    await page.setViewportSize({ width: 1280, height: 844 });
+    assert.equal(await columns(accountStrip), 4);
+    assert.equal(await columns(comparison), 5);
+    await page.locator(".compare-heading").getByText("Conta 4", { exact: true }).waitFor();
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();

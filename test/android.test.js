@@ -7,17 +7,17 @@ import { openStore, saveSnapshot, dashboardData } from "../src/storage.js";
 import { CheckError } from "../src/extraction.js";
 
 test("Every Android account has separate device storage and port; Account 3 retains its existing target", () => {
-  const targets = [1, 2, 3].map((id) => androidTarget(`account-${id}`, ""));
+  const targets = [1, 2, 3, 4].map((id) => androidTarget(`account-${id}`, ""));
   for (const key of ["port", "serial", "avd", "profile"])
-    assert.equal(new Set(targets.map((target) => target[key])).size, 3);
+    assert.equal(new Set(targets.map((target) => target[key])).size, 4);
   assert.equal(targets[2].serial, "emulator-5556");
   assert.equal(targets[2].avd, "cc_coupons_account_3");
   assert.ok(targets.every((target, i) => target.profile.endsWith(`/android/account-${i + 1}.avd`)));
-  for (const invalid of [undefined, "all", "account-4", "../account-3", "constructor", "__proto__"])
+  for (const invalid of [undefined, "all", "account-5", "../account-3", "constructor", "__proto__"])
     assert.throws(() => androidTarget(invalid), { code: "INVALID_ACCOUNT" });
 });
 
-test("Shared Android accounts use one device with three distinct users", () => {
+test("Shared Android accounts use one device with three or four distinct users", () => {
   const targets = [1, 2, 3].map(id => androidTarget(`account-${id}`, "0,10,11"));
   const { user, ...device } = targets[2];
   assert.equal(device.serial, "emulator-5572");
@@ -26,8 +26,32 @@ test("Shared Android accounts use one device with three distinct users", () => {
   assert.equal(user, "11");
   assert.deepEqual(targets.map(target => target.user), ["0", "10", "11"]);
   for (const { user, ...target } of targets) assert.deepEqual(target, device);
-  for (const invalid of ["0,1", "0,10,10", "0,10,010", "0,ten,11"])
+  const fourTargets = [1, 2, 3, 4].map(id => androidTarget(`account-${id}`, "0,10,11,12"));
+  assert.deepEqual(fourTargets.slice(0, 3), targets);
+  assert.deepEqual(fourTargets[3], { ...device, user: "12" });
+  assert.throws(() => androidTarget("account-4", "0,10,11"), { code: "ANDROID_SETUP_REQUIRED" });
+  for (const invalid of ["0,1", "0,10,10", "0,10,010", "0,ten,11", "0,10,11,10", "0,10,11,12,13"])
     assert.throws(() => androidTarget("account-1", invalid), { code: "ANDROID_SETUP_REQUIRED" });
+});
+
+test("Enabling Account 4 adds it to check selection and dashboard storage", () => {
+  const result = execFileSync(process.execPath, ["--input-type=module", "-e", `
+    import { selectAccounts } from "./src/config.js";
+    import { dashboardData, openStore } from "./src/storage.js";
+    const db = openStore(":memory:");
+    console.log(JSON.stringify({
+      selected: selectAccounts("account-4"),
+      all: selectAccounts().map(account => account.id),
+      dashboard: dashboardData(db).accounts.map(account => account.id),
+    }));
+    db.close();
+  `], { env: { ...process.env, ACCOUNT_4_ENABLED: "true", ACCOUNT_4_NAME: "Conta 4" }, encoding: "utf8" });
+  const ids = ["account-1", "account-2", "account-3", "account-4"];
+  assert.deepEqual(JSON.parse(result), {
+    selected: [{ id: "account-4", name: "Conta 4", source: "android" }],
+    all: ids,
+    dashboard: ids,
+  });
 });
 
 test("Shared Android switches to the assigned user and rejects an unexpected foreground user", async () => {

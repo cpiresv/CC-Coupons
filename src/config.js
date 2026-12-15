@@ -16,6 +16,8 @@ export const accounts = [
   { id: "account-2", name: process.env.ACCOUNT_2_NAME || "Conta 2", source: "android" },
   { id: "account-3", name: process.env.ACCOUNT_3_NAME || "Conta 3", source: "android" },
 ];
+if (process.env.ACCOUNT_4_ENABLED === "true")
+  accounts.push({ id: "account-4", name: process.env.ACCOUNT_4_NAME || "Conta 4", source: "android" });
 export const timezone = "Europe/Lisbon";
 export const portalUrl = "https://cartaocontinente.pt/IniciarSessao.aspx";
 export const port = Number(process.env.PORT || 4310);
@@ -27,7 +29,7 @@ if (tailscaleHost && !/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(tailscaleHost))
 export function selectAccounts(id = "all") {
   if (id === "all") return accounts;
   const account = accounts.find((a) => a.id === id);
-  if (!account) throw new Error("Use account-1, account-2, account-3 or all");
+  if (!account) throw new Error(`Use ${accounts.map((a) => a.id).join(", ")} or all`);
   return [account];
 }
 export function prepareData() {

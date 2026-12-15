@@ -1,6 +1,6 @@
 ---
 name: CC Cupões
-description: A calm Portuguese shopping planner for comparing local coupon records across three accounts.
+description: A calm Portuguese shopping planner for comparing local coupon records across up to four accounts.
 colors:
   brand: "#e10916"
   brand-hover: "#bd0712"
@@ -209,9 +209,9 @@ Discount values, comparison values, and validity blocks use tabular numerals. Of
 
 The working container has a maximum width of 1260px, centered with desktop padding of 48px 36px 24px. A full-width, 76px navigation bar sits above it. The page heading aligns its title and manual-check control horizontally.
 
-Account summaries share one three-column strip. A horizontally scrollable store selector sits between the account strip and the ruled view-navigation and counts row. Store buttons have a 24px gap; the selector uses 24px top padding, 12px bottom padding, and 8px side padding with matching negative inline margins. The view row follows with a 12px top margin. Labeled filters precede the current view. Spacing is mostly built from the documented scale; source-specific values remain local to their components.
+Account summaries share one strip with one column per account. A horizontally scrollable store selector sits between the account strip and the ruled view-navigation and counts row. Store buttons have a 24px gap; the selector uses 24px top padding, 12px bottom padding, and 8px side padding with matching negative inline margins. The view row follows with a 12px top margin. Labeled filters precede the current view. Spacing is mostly built from the documented scale; source-specific values remain local to their components.
 
-Offer rows use three columns: a 120px discount column, a flexible description column, and a 170px validity column, with 24px gaps. Comparison rows use one flexible offer column and three account columns from 96px to 160px wide. History rows align a 160px timestamp column with the event content.
+Offer rows use three columns: a 120px discount column, a flexible description column, and a 170px validity column, with 24px gaps. Comparison rows use one flexible offer column and one column per account from 96px to 160px wide. History rows align a 160px timestamp column with the event content.
 
 At widths of 760px or less:
 
@@ -221,7 +221,8 @@ At widths of 760px or less:
 - Filters wrap, with labels using a 135px flex basis.
 - Offer rows use a 78px discount column and a flexible content column, separated by 12px.
 - Validity moves below the offer content, keeping its status label visible.
-- Comparison offers span all three columns; each account value gains its own visible account label.
+- Comparison offers span the full row. Each account value has a visible account label.
+- At widths up to 480px, four account summaries or comparison values use two rows of two.
 - History timestamps move above their event content, and footer metadata stacks.
 
 **The Offer Identity Rule.** Keep each offer's title and validity together when its account values move between desktop and mobile layouts.

@@ -1,6 +1,6 @@
 # CC Coupons
 
-A local monitor for three Cartão Continente accounts. Each account uses the official Android app with its own Android user data. The monitor supports one Google emulator with three Android users or a dedicated emulator per account. All three share SQLite history, Telegram notifications, an Express API, and a Portuguese React dashboard.
+A local monitor for up to four Cartão Continente accounts. Each account uses the official Android app with its own Android user data. The monitor supports one Google emulator with separate Android users or a dedicated emulator per account. Accounts share SQLite history, Telegram notifications, an Express API, and a Portuguese React dashboard.
 
 ## Requirements
 
@@ -109,6 +109,7 @@ Each device uses Android 16 Google Play ARM64, 3 GB RAM, and two CPU cores. In d
 | 1 | `cc_coupons_account_1` | 5558 | `data/android/account-1.avd/` |
 | 2 | `cc_coupons_account_2` | 5560 | `data/android/account-2.avd/` |
 | 3 | `cc_coupons_account_3` | 5556 | `data/android/account-3.avd/` |
+| 4 | `cc_coupons_account_4` | 5562 | `data/android/account-4.avd/` |
 
 Each Android Virtual Device (AVD) definition must point to its own directory under the configured data directory. Set Android to **Português (Portugal)** for each user. After signing in to Continente, open the profile icon → **Definições** → **Idioma** and select **Português**. The app has a separate language preference. The coupon reader validates Portuguese labels. Install [Cartão Continente from Google Play](https://play.google.com/store/apps/details?id=pt.continente.ContinenteTelemovel) and sign in to the matching account.
 
@@ -131,7 +132,7 @@ Cold starts use `-no-snapshot`, preserving installed apps and authentication dat
 
 ### Migrate to one emulator
 
-Shared mode uses `cc_coupons_shared` on port `5572`. Set `ANDROID_SHARED_USERS` to three distinct Android user IDs in account order. The owner has ID `0`.
+Shared mode uses `cc_coupons_shared` on port `5572`. Set `ANDROID_SHARED_USERS` to distinct Android user IDs in account order. The owner has ID `0`. The steps below migrate the three default accounts.
 
 1. Run `node src/cli.js android-identities` while the three dedicated devices still have their original sessions. This saves account number hashes in the private data directory.
 2. Create `cc_coupons_shared` with the same Android 16 Google Play ARM64 system image. Set its storage directory to `data/android/shared.avd` and allocate 8 GiB of internal storage before its first boot.
@@ -141,6 +142,14 @@ Shared mode uses `cc_coupons_shared` on port `5572`. Set `ANDROID_SHARED_USERS` 
 6. Run `ANDROID_SHARED_USERS=0,10,11 npm run check` with the actual IDs to verify cold starts. Set the same value in `.env` and restart the dashboard server after successful checks.
 
 The collector verifies the Android user and the Continente account number before reading data, opening a card, or claiming an Advent reward. Back up the dedicated devices before reclaiming their disk space. To return to dedicated mode, restore their storage, remove `ANDROID_SHARED_USERS`, and restart the dashboard server.
+
+### Add a fourth account
+
+In shared mode, wait until the collector is idle. Start `cc_coupons_shared` on port `5572` and check that `adb -s emulator-5572 shell pm get-max-users` reports at least four. Create the new Android user with `adb -s emulator-5572 shell pm create-user cc-coupons-account-4`. Install Cartão Continente for the returned ID with `adb -s emulator-5572 shell cmd package install-existing --user ID pt.continente.ContinenteTelemovel`. Close the emulator.
+
+Append the new ID to `ANDROID_SHARED_USERS` in `.env` and set `ACCOUNT_4_ENABLED=true`. Set `ACCOUNT_4_NAME` if you want a name other than **Conta 4**. Run `npm run login -- account-4` and sign in to a distinct Cartão Continente account. Select **Português** in the app. The monitor checks the new account number against the three recorded accounts, saves its fingerprint, and runs an initial check. Restart the dashboard server once the check finishes.
+
+In dedicated mode, create the fourth device from the table above and install the app. Set `ACCOUNT_4_ENABLED=true`, then use the same login command and restart the dashboard server after the check.
 
 While waiting for a screen, temporary reader timeouts and missing layout roots retry within the readiness deadline without rebooting the device. The `CECE001` and `OEAE001` dialogs and the “Ocorreu um erro!” and “Sem ligação à internet” offline screens share a limit of two “Tentar Novamente” attempts within that deadline. Persistent failures still use the bounded account retry policy.
 

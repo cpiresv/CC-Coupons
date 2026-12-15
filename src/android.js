@@ -14,6 +14,7 @@ import { readAndroidDiscount } from "./discount.js";
 const execute = promisify(execFile);
 const app = "pt.continente.ContinenteTelemovel";
 const activity = `${app}/.MainActivity`;
+const dedicatedPorts = { "account-1": 5558, "account-2": 5560, "account-3": 5556, "account-4": 5562 };
 const identitiesPath = path.join(dataDir, "android", "account-identities.json");
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const label = (node) => node.text || node["content-desc"] || "";
@@ -21,10 +22,11 @@ const missingTarget = (error) => error.code === "ANDROID_UNAVAILABLE" &&
   /No matching elements/.test(error.cause?.stderr || "");
 
 export function androidTarget(accountId, sharedUsers = process.env.ANDROID_SHARED_USERS) {
-  const dedicatedPort = { "account-1": 5558, "account-2": 5560, "account-3": 5556 }[accountId];
+  const dedicatedPort = dedicatedPorts[accountId];
   if (!Number.isInteger(dedicatedPort)) throw new CheckError("INVALID_ACCOUNT");
   const users = sharedUsers ? sharedUsers.split(",") : [];
-  if (sharedUsers && (users.length !== 3 || new Set(users).size !== 3 ||
+  const user = users[Number(accountId.at(-1)) - 1];
+  if (sharedUsers && (![3, 4].includes(users.length) || !user || new Set(users).size !== users.length ||
       users.some(id => !/^(?:0|[1-9]\d{0,8})$/.test(id))))
     throw new CheckError("ANDROID_SETUP_REQUIRED");
   const port = sharedUsers ? 5572 : dedicatedPort;
@@ -33,7 +35,7 @@ export function androidTarget(accountId, sharedUsers = process.env.ANDROID_SHARE
     port: String(port), serial: `emulator-${port}`,
     avd: `cc_coupons_${device.replaceAll("-", "_")}`,
     profile: path.join(dataDir, "android", `${device}.avd`),
-    ...(sharedUsers && { user: users[Number(accountId.at(-1)) - 1] }),
+    ...(sharedUsers && { user }),
   };
 }
 
@@ -334,10 +336,23 @@ async function readAndroidIdentities() {
     }));
     if (!identities || typeof identities !== "object" || Array.isArray(identities)) throw Error();
     const entries = Object.entries(identities);
-    if (entries.some(([id, value]) => !/^account-[123]$/.test(id) || typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value)) ||
+    if (entries.some(([id, value]) => !Object.hasOwn(dedicatedPorts, id) || typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value)) ||
         new Set(Object.values(identities)).size !== entries.length) throw Error();
     return identities;
   } catch { throw new CheckError("ANDROID_SETUP_REQUIRED"); }
+}
+
+async function saveAndroidIdentity(identities, id, fingerprint) {
+  const updated = { ...identities, [id]: fingerprint };
+  if (new Set(Object.values(updated)).size !== Object.keys(updated).length)
+    throw new CheckError("ANDROID_ACCOUNT_MISMATCH");
+  const temporary = await mkdtemp(path.join(path.dirname(identitiesPath), ".identities-"));
+  try {
+    const staged = path.join(temporary, "identities.json");
+    await writeFile(staged, JSON.stringify(updated) + "\n", { mode: 0o600 });
+    await rename(staged, identitiesPath);
+  } finally { await rm(temporary, { recursive: true, force: true }); }
+  identities[id] = fingerprint;
 }
 
 export async function recordAndroidIdentities(accountId, onAccount = () => {}) {
@@ -348,20 +363,13 @@ export async function recordAndroidIdentities(accountId, onAccount = () => {}) {
       let device;
       try {
         device = await openAndroid(id, { sharedUsers: "" });
-        identities[id] = await readAndroidAccountFingerprint(device);
-        if (new Set(Object.values(identities)).size !== Object.keys(identities).length)
-          throw new CheckError("ANDROID_ACCOUNT_MISMATCH");
+        const fingerprint = await readAndroidAccountFingerprint(device);
+        await saveAndroidIdentity(identities, id, fingerprint);
         break;
       } catch (error) {
         if (attempt === 2 || !["NETWORK_ERROR", "TIMEOUT", "ANDROID_UNAVAILABLE"].includes(error.code)) throw error;
       } finally { await device?.close(); }
     }
-    const temporary = await mkdtemp(path.join(path.dirname(identitiesPath), ".identities-"));
-    try {
-      const staged = path.join(temporary, "identities.json");
-      await writeFile(staged, JSON.stringify(identities) + "\n", { mode: 0o600 });
-      await rename(staged, identitiesPath);
-    } finally { await rm(temporary, { recursive: true, force: true }); }
   }
 }
 
@@ -432,8 +440,11 @@ export async function readWithAdventCalendar(device, readAccount, onReward, now)
 
 export async function openAndroid(accountId, { headed = false, sharedUsers } = {}) {
   const { port, serial, avd, profile, user } = androidTarget(accountId, sharedUsers);
-  const expected = user && (await readAndroidIdentities())[accountId];
-  if (user && !expected) throw new CheckError("ANDROID_SETUP_REQUIRED");
+  const identities = user && await readAndroidIdentities();
+  const expected = identities?.[accountId];
+  const enrolling = headed && accountId === "account-4" &&
+    ["account-1", "account-2", "account-3"].every(id => identities?.[id]);
+  if (user && !expected && !enrolling) throw new CheckError("ANDROID_SETUP_REQUIRED");
   const sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || path.join(os.homedir(), "Library/Android/sdk");
   const adbPath = path.join(sdk, "platform-tools/adb");
   const cli = path.join(sdk, "cmdline-tools/latest/bin/android");
@@ -576,7 +587,9 @@ export async function openAndroid(accountId, { headed = false, sharedUsers } = {
     };
     if (user) {
       device.verifyAccount = async () => {
-        if (await readAndroidAccountFingerprint(device) !== expected)
+        const fingerprint = await readAndroidAccountFingerprint(device);
+        if (!expected) await saveAndroidIdentity(identities, accountId, fingerprint);
+        else if (fingerprint !== expected)
           throw new CheckError("ANDROID_ACCOUNT_MISMATCH");
       };
       if (!headed) await device.verifyAccount();

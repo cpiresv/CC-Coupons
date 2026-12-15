@@ -8,7 +8,7 @@ web
 User requested JavaScript, Node.js, Playwright, SQLite, React, Vite, Express, Telegram and macOS launchd.
 
 ## Users
-Shoppers check personalized offers across three Cartão Continente accounts before shopping.
+Shoppers check personalized offers across up to four Cartão Continente accounts before shopping.
 
 ## Product Purpose
 Monitor the accounts independently, compare current offers, retain changes, and notify without duplicates.

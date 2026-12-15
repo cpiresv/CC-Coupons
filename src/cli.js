@@ -47,7 +47,7 @@ try {
     if (results.some((r) => !r.ok)) process.exitCode = 1;
   } else {
     console.error(
-      "Usage: npm run check|login|import-chrome -- account-1|account-2|account-3|all. To record the three Android identities, use node src/cli.js android-identities.",
+      "Usage: npm run check|login|import-chrome -- <account-id|all>. To record Android identities, use node src/cli.js android-identities.",
     );
     process.exitCode = 2;
   }
