@@ -110,6 +110,45 @@ test("Android identity requires a unique account number in the profile and retur
   assert.deepEqual(tapped, [avatar, back]);
 });
 
+test("The exclusive coupon popup closes before account identity verification", async () => {
+  const avatar = node("UserAvatar_Homepage", "");
+  const number = node(undefined, "1234567890123");
+  const section = node("Client_AccountNumber", "", { children: [number] });
+  const back = node("b2-b1-Back", "Voltar página anterior");
+  const close = node(undefined, "", { "content-desc": "Fechar", interactions: ["CLICKABLE", "FOCUSABLE"] });
+  const unrelatedClose = { ...close };
+  const popup = node("b36-PopupVouchers_", "", {
+    children: [node("b36-b2-stack", "", { children: [close, node(undefined, "NOVO CUPÃO EXCLUSIVO APP!")] })],
+  });
+  const home = [avatar];
+  let screen = [...layoutNodes([popup]), avatar, unrelatedClose];
+  const tapped = [];
+  const device = {
+    read: async () => screen,
+    waitFor: (predicate, options) => waitForAndroid(device, predicate, options),
+    async tap(target) {
+      tapped.push(target);
+      if (target === close || target === back) screen = home;
+      else if (target === avatar && screen === home) screen = [section, back];
+      else assert.fail("A control behind the voucher popup must not be tapped");
+    },
+  };
+  assert.equal(await readAndroidAccountFingerprint(device), createHash("sha256").update(number.text).digest("hex"));
+  assert.deepEqual(tapped, [close, avatar, back]);
+
+  screen = [...layoutNodes([popup]), avatar];
+  tapped.length = 0;
+  device.tap = async target => tapped.push(target);
+  await assert.rejects(waitForAndroid(device, () => true), { code: "LAYOUT_CHANGED" });
+  assert.deepEqual(tapped, [close, close]);
+
+  for (const children of [[], [close, { ...close }], [{ ...close, hidden: true }]]) {
+    screen = [avatar, unrelatedClose, ...layoutNodes([{ ...popup, children }])];
+    device.tap = async () => assert.fail("A close control outside the popup or an ambiguous control must not be tapped");
+    await assert.rejects(waitForAndroid(device, () => true), { code: "LAYOUT_CHANGED" });
+  }
+});
+
 test("Readiness waits recover temporary reader failures without restarting Android", async () => {
   const rootError = Object.assign(new CheckError("ANDROID_UNAVAILABLE"), { cause: { stderr: "Could not obtain layout root\n" } });
   const screen = [node("b30-CouponsLink", "Cupões")];

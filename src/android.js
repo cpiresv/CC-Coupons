@@ -18,6 +18,7 @@ const dedicatedPorts = { "account-1": 5558, "account-2": 5560, "account-3": 5556
 const identitiesPath = path.join(dataDir, "android", "account-identities.json");
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const label = (node) => node.text || node["content-desc"] || "";
+const visible = n => !n.hidden && !n["off-screen"];
 const missingTarget = (error) => error.code === "ANDROID_UNAVAILABLE" &&
   /No matching elements/.test(error.cause?.stderr || "");
 
@@ -75,6 +76,15 @@ export function layoutNodes(tree) {
   };
   visit(tree);
   return nodes;
+}
+
+const isVoucherPopup = n => visible(n) && n["resource-id"]?.endsWith("-PopupVouchers_");
+function voucherPopupClose(nodes) {
+  const popups = nodes.filter(isVoucherPopup);
+  if (popups.length !== 1) return null;
+  const controls = layoutNodes(popups).filter(n =>
+    visible(n) && n["content-desc"] === "Fechar" && n.interactions?.includes("CLICKABLE"));
+  return controls.length === 1 ? controls[0] : null;
 }
 
 export function parseAndroidCoupon(nodes, brand) {
@@ -250,7 +260,7 @@ export async function collectAndroidCoupons(device, onProgress = () => {}) {
 
 export async function waitForAndroid(device, predicate, { timeout = 45000, manualLogin = false } = {}) {
   let until = Date.now() + timeout;
-  let readError, updateDeadline, networkRetries = 0, ratingDismissals = 0;
+  let readError, updateDeadline, networkRetries = 0, ratingDismissals = 0, voucherDismissals = 0;
   while (Date.now() < until) {
     let nodes;
     try {
@@ -279,6 +289,12 @@ export async function waitForAndroid(device, predicate, { timeout = 45000, manua
       catch (error) { if (!missingTarget(error)) throw error; }
       continue;
     }
+    if (nodes.some(isVoucherPopup)) {
+      const close = voucherPopupClose(nodes);
+      if (!close || voucherDismissals++ >= 2) throw new CheckError("LAYOUT_CHANGED");
+      await device.tap(close, nodes);
+      continue;
+    }
     const offlinePage = nodes.some((n) => label(n) === "Sem ligação à internet") ||
       (nodes.some((n) => label(n) === "Ocorreu um erro!") && nodes.some((n) => label(n).startsWith("Mesmo sem ligação")));
     if (offlinePage || nodes.some((n) => /Code:\s*\((?:CECE001|OEAE001)\)/i.test(label(n)) && /connection has timed out|Não estamos a conseguir estabelecer ligação/i.test(label(n)))) {
@@ -297,9 +313,9 @@ export async function waitForAndroid(device, predicate, { timeout = 45000, manua
   throw readError || new CheckError("LAYOUT_CHANGED");
 }
 
-const visible = n => !n.hidden && !n["off-screen"];
 const calendarScreen = ns => ns.some(n => visible(n) && n["resource-id"] === "ChristmasCalendar");
 const home = ns => ns.some(n => visible(n) && n["resource-id"]?.endsWith("-CouponsLink"));
+const adventHome = ns => home(ns) && !calendarScreen(ns);
 const accountAvatar = n => visible(n) && n["resource-id"] === "UserAvatar_Homepage";
 const bannerContainer = n => visible(n) && n["resource-id"]?.endsWith("-XmasContent");
 const adventBanner = n => bannerContainer(n) &&
@@ -410,26 +426,54 @@ export async function prepareAdventCalendar(device, now) {
     const door = unique(nodes, n => n["resource-id"]?.endsWith(`-House${day}`) &&
       n.interactions?.includes("CLICKABLE") && label(n).startsWith("ChristmasCalendar?"));
     await device.tap(door, nodes);
-    nodes = await device.waitFor(rewardScreen);
+    try { nodes = await device.waitFor(rewardScreen); }
+    catch (error) {
+      if (error.code !== "LAYOUT_CHANGED") throw error;
+      nodes = await device.read();
+      if (!rewardScreen(nodes)) {
+        if (!calendarScreen(nodes) && !adventHome(nodes)) throw error;
+        throw new CheckError("ADVENT_REWARD_UNCONFIRMED");
+      }
+    }
   }
   const title = label(unique(nodes, award));
   await device.tap(unique(nodes, close), nodes);
-  await device.waitFor(ns => home(ns) && !calendarScreen(ns));
+  await device.waitFor(adventHome);
   return title;
 }
 
-export async function readWithAdventCalendar(device, readAccount, onReward, now) {
+async function reopenHomeAfterAdvent(device) {
+  await device.restartApp();
+  const nodes = await device.waitFor(ns => adventHome(ns) || calendarScreen(ns), { timeout: 90000 });
+  if (calendarScreen(nodes)) {
+    await device.back();
+    await device.waitFor(adventHome);
+  }
+}
+
+export async function readWithAdventCalendar(device, readAccount, { onReward = () => {}, onUnconfirmed = () => {}, now } = {}) {
   if (!adventDay(now)) return readAccount(device);
+  let rewardUnconfirmed = false;
   const reader = { ...device, waitFor(predicate, options) {
     return device.waitFor(nodes => {
-      if (calendarScreen(nodes) || (home(nodes) && nodes.some(adventBanner)))
+      if (calendarScreen(nodes) || (!rewardUnconfirmed && home(nodes) && nodes.some(adventBanner)))
         throw new CheckError("ADVENT_CALENDAR");
       return predicate(nodes);
     }, options);
   } };
   for (let attempt = 0; ; attempt++) {
-    const reward = await prepareAdventCalendar(device, now);
-    if (reward) onReward(reward);
+    if (!rewardUnconfirmed) {
+      try {
+        const reward = await prepareAdventCalendar(device, now);
+        if (reward) onReward(reward);
+      } catch (error) {
+        if (error.code !== "ADVENT_REWARD_UNCONFIRMED") throw error;
+        rewardUnconfirmed = true;
+        onUnconfirmed();
+      }
+    }
+    // Reset the app if a blank reward popup covers the calendar.
+    if (rewardUnconfirmed) await reopenHomeAfterAdvent(device);
     try { return await readAccount(reader); }
     catch (error) {
       // Claiming a late popup returns to Home and changes the list. Restart the read there.
@@ -459,7 +503,7 @@ export async function openAndroid(accountId, { headed = false, sharedUsers } = {
     throw new CheckError("ANDROID_DEVICE_MISMATCH");
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const temporary = await mkdtemp(path.join(directory, `.check-${accountId}-`));
-  let child, owned = false, verified = false, sequence = 0;
+  let child, device, owned = false, verified = false, sequence = 0;
   const run = async (program, args, timeout = 30000) => {
     try { return (await execute(program, args, { env, timeout, maxBuffer: 2 * 1024 * 1024 })).stdout; }
     catch (error) {
@@ -517,11 +561,15 @@ export async function openAndroid(accountId, { headed = false, sharedUsers } = {
     const userArgs = ["--user", activeUser.id];
     if (!(await adb(["shell", "pm", "list", "packages", ...userArgs, app])).split(/\r?\n/).includes(`package:${app}`))
       throw new CheckError("ANDROID_SETUP_REQUIRED");
-    await activeUser.assertCurrent();
-    await adb(["shell", "am", "force-stop", ...userArgs, app]);
-    await adb(["shell", "am", "start", ...userArgs, "-n", activity]);
-    const device = {
-      source: "android", close,
+    const restartApp = async () => {
+      await activeUser.assertCurrent();
+      await adb(["shell", "am", "force-stop", ...userArgs, app]);
+      await activeUser.assertCurrent();
+      await adb(["shell", "am", "start", ...userArgs, "-n", activity]);
+    };
+    await restartApp();
+    device = {
+      source: "android", close, restartApp,
       async back() {
         await activeUser.assertCurrent();
         await adb(["shell", "input", "keyevent", "KEYCODE_BACK"]);
@@ -540,6 +588,14 @@ export async function openAndroid(accountId, { headed = false, sharedUsers } = {
         await activeUser.assertCurrent();
         if (node?.["content-desc"] === "fechar avaliação" && node.interactions?.includes("CLICKABLE") && !node.hidden && !node["off-screen"])
           return android(["input", `--device=${serial}`, "tap", "--wait=10000", "desc=/^fechar avaliação$/,clickable=true"]);
+        if (node?.["content-desc"] === "Fechar" && nodes && voucherPopupClose(nodes) === node) {
+          const bounds = node.bounds?.match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/)?.slice(1).map(Number);
+          if (!bounds || !bounds.every(Number.isSafeInteger) || bounds[2] - bounds[0] < 2 || bounds[3] - bounds[1] < 2)
+            throw new CheckError("LAYOUT_CHANGED");
+          const [left, top, right, bottom] = bounds;
+          const point = [left + Math.floor((right - left) / 2), top + Math.floor((bottom - top) / 2)];
+          return adb(["shell", "input", "touchscreen", "tap", ...point.map(String)]);
+        }
         if (!node || !/^[\w:/-]+$/.test(node["resource-id"] || "")) throw new CheckError("LAYOUT_CHANGED");
         const id = node["resource-id"];
         const listLink = /-(seeDetail2?|SelectInsigniaLink2)$/.test(id);
@@ -596,9 +652,26 @@ export async function openAndroid(accountId, { headed = false, sharedUsers } = {
     }
     return device;
   } catch (error) {
+    const failure = error instanceof CheckError ? error : new CheckError("ANDROID_UNAVAILABLE");
+    if (device && !headed && failure.code === "LAYOUT_CHANGED")
+      await recordAndroidError(accountId, device, failure, "error", "opening");
     await close();
-    throw error instanceof CheckError ? error : new CheckError("ANDROID_UNAVAILABLE");
+    throw failure;
   }
+}
+
+async function recordAndroidError(accountId, device, error, suffix, stage) {
+  const filename = path.join(dataDir, "android", `${accountId}-last-${suffix}`);
+  await writeFile(`${filename}.json`, JSON.stringify({
+    at: new Date().toISOString(),
+    code: error.code ?? error.name,
+    stage,
+    stack: error.stack,
+    detail: error.cause?.stderr ?? error.stderr,
+  }), { mode: 0o600 }).catch(() => {});
+  try {
+    await writeFile(`${filename}.png`, await device.capture(), { mode: 0o600 });
+  } catch {}
 }
 
 export async function checkAndroid(accountId, onBalance = () => {}, onProgress = () => {}) {
@@ -606,18 +679,6 @@ export async function checkAndroid(accountId, onBalance = () => {}, onProgress =
     onBalance(null);
     throw error;
   });
-  const recordError = async (error, suffix) => {
-    const filename = path.join(dataDir, "android", `${accountId}-last-${suffix}`);
-    await writeFile(`${filename}.json`, JSON.stringify({
-      at: new Date().toISOString(),
-      code: error.code ?? error.name,
-      stack: error.stack,
-      detail: error.cause?.stderr ?? error.stderr,
-    }), { mode: 0o600 }).catch(() => {});
-    try {
-      await writeFile(`${filename}.png`, await device.capture(), { mode: 0o600 });
-    } catch {}
-  };
   let reportedBalance = false;
   const readAccount = async reader => {
     onProgress({ stage: "balance" });
@@ -625,7 +686,7 @@ export async function checkAndroid(accountId, onBalance = () => {}, onProgress =
     try { balance = await readAndroidBalance(reader); }
     catch (error) {
       if (error.code === "ADVENT_CALENDAR") throw error;
-      await recordError(error, "balance-error");
+      await recordAndroidError(accountId, device, error, "balance-error", "balance");
     }
     reportedBalance = true;
     onBalance(balance);
@@ -633,11 +694,13 @@ export async function checkAndroid(accountId, onBalance = () => {}, onProgress =
     return collectAndroidCoupons(reader, onProgress);
   };
   try {
-    return await readWithAdventCalendar(device, readAccount, reward =>
-      console.log(JSON.stringify({ event: "advent_reward", account: accountId, reward })));
+    return await readWithAdventCalendar(device, readAccount, {
+      onReward: reward => console.log(JSON.stringify({ event: "advent_reward", account: accountId, reward })),
+      onUnconfirmed: () => console.log(JSON.stringify({ event: "advent_reward_unconfirmed", account: accountId })),
+    });
   } catch (error) {
     if (!reportedBalance) onBalance(null);
-    await recordError(error, "error");
+    await recordAndroidError(accountId, device, error, "error", reportedBalance ? "coupons" : "advent");
     throw error;
   }
   finally { await device.close(); }

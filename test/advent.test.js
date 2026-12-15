@@ -105,11 +105,47 @@ test("A calendar appearing mid-refresh restarts collection after the verified re
     if (++reads === 1) device.show(game);
     await reader.waitFor(() => true);
     return "new coupon list";
-  }, title => rewards.push(title), new Date("2026-12-12T10:00:00Z"));
+  }, { onReward: title => rewards.push(title), now: new Date("2026-12-12T10:00:00Z") });
   assert.equal(result, "new coupon list");
   assert.equal(reads, 2);
   assert.deepEqual(rewards, [award.text]);
   assert.deepEqual(device.taps, ["b2-House12", "close"]);
+});
+
+test("A stalled Advent reward lets the coupon refresh resume after reopening Home", async t => {
+  const stillAdvertising = [homeLink, ...banner];
+  for (const [screen, expectedBacks] of [[stillAdvertising, 0], [game, 1]]) {
+    await t.test(expectedBacks ? "Restart opens the calendar again" : "Restart opens Home", async () => {
+      const device = deviceAt(stillAdvertising, game);
+      let restarts = 0;
+      let backs = 0;
+      device.restartApp = async () => {
+        restarts++;
+        device.show(screen);
+      };
+      device.back = async () => {
+        backs++;
+        device.show(stillAdvertising);
+      };
+      const rewards = [];
+      let unconfirmed = 0;
+      const result = await readWithAdventCalendar(device, async reader => {
+        await reader.waitFor(nodes => nodes.includes(homeLink));
+        return "verified coupons";
+      }, {
+        onReward: title => rewards.push(title),
+        onUnconfirmed: () => unconfirmed++,
+        now: new Date("2026-12-10T09:00:00Z"),
+      });
+
+      assert.equal(result, "verified coupons");
+      assert.equal(restarts, 1);
+      assert.equal(backs, expectedBacks);
+      assert.equal(unconfirmed, 1);
+      assert.deepEqual(rewards, []);
+      assert.deepEqual(device.taps, ["banner", "b2-House10"]);
+    });
+  }
 });
 
 test("Dates outside the 2026 Advent campaign leave the calendar alone", async () => {
@@ -133,13 +169,15 @@ test("Incomplete calendars and ambiguous, hidden or missing day controls cannot 
   }
 });
 
-test("A day tap needs a visible award title and close control before collection resumes", async () => {
+test("A day tap needs a visible award title and close control to confirm the reward", async () => {
   for (const screen of [
     [calendar, close, { ...award, text: "" }], [calendar, close, { ...award, hidden: true }],
     [calendar, award], home,
   ]) {
     const device = deviceAt(game, screen);
-    await assert.rejects(prepareAdventCalendar(device, new Date("2026-12-12T10:00:00Z")), { code: "LAYOUT_CHANGED" });
+    await assert.rejects(prepareAdventCalendar(device, new Date("2026-12-12T10:00:00Z")), { code: "ADVENT_REWARD_UNCONFIRMED" });
     assert.deepEqual(device.taps, ["b2-House12"]);
   }
+  const unexpected = deviceAt(game, [node("unexpected")]);
+  await assert.rejects(prepareAdventCalendar(unexpected, new Date("2026-12-12T10:00:00Z")), { code: "LAYOUT_CHANGED" });
 });
