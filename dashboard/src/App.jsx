@@ -369,14 +369,27 @@ export default function App() {
       setBusy(false);
     }
   }
-  const checkFailed = !data?.offline && !busy && manualCheck &&
-    (manualCheck.status === "failed" || manualCheck.results?.some((result) => !result.ok));
+  // A later successful check of an account (for example the daily run) supersedes its manual failure.
+  const verifiedSinceCheck = (accountId) => {
+    const lastSuccess = data?.accounts.find((a) => a.id === accountId)?.last_success;
+    return !!lastSuccess && !!manualCheck?.completedAt &&
+      Date.parse(lastSuccess) > Date.parse(manualCheck.completedAt);
+  };
+  const failedAccountIds = manualCheck?.status === "failed"
+    ? Object.keys(manualCheck.progress || {})
+    : (manualCheck?.results || []).filter((result) => !result.ok).map((result) => result.accountId);
+  const unverifiedAccountIds = failedAccountIds.filter((id) => !verifiedSinceCheck(id));
+  const checkFailed = !data?.offline && !busy && manualCheck && (manualCheck.status === "failed"
+    ? failedAccountIds.length === 0 || unverifiedAccountIds.length > 0
+    : unverifiedAccountIds.length > 0);
   const errorMessage = error || (checkFailed
     ? manualCheck.error === "CHECK_INTERRUPTED"
       ? "A verificação foi interrompida no Mac. Os últimos cupões confirmados foram preservados. Tente novamente."
       : manualCheck.status === "failed"
         ? "Não foi possível concluir a verificação. Os últimos cupões confirmados foram preservados. Tente novamente."
-        : "Uma conta não pôde ser verificada. Os últimos cupões confirmados foram preservados. Consulte o estado da conta."
+        : unverifiedAccountIds.length === 1
+          ? "Uma conta não pôde ser verificada. Os últimos cupões confirmados foram preservados. Consulte o estado da conta."
+          : `${unverifiedAccountIds.length} contas não puderam ser verificadas. Os últimos cupões confirmados foram preservados. Consulte o estado das contas.`
     : "");
   const notice = !busy && !activating && !errorMessage && manualCheck
     ? data.offline

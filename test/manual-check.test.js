@@ -146,6 +146,20 @@ test("Manual refresh recovers a lost acknowledgement, offline status, page reloa
     state.manualCheck = { ...state.manualCheck, status: "completed", results: [{ accountId: "account-1", ok: false, code: "AUTH_REQUIRED" }], completedAt: new Date().toISOString() };
     await refreshState();
     await page.getByRole("alert").getByText(/Uma conta não pôde ser verificada/).waitFor();
+    state.manualCheck = { ...state.manualCheck, results: [
+      { accountId: "account-1", ok: false, code: "LAYOUT_CHANGED" },
+      { accountId: "account-2", ok: false, code: "LAYOUT_CHANGED" },
+    ] };
+    await refreshState();
+    await page.getByRole("alert").getByText(/2 contas não puderam ser verificadas/).waitFor();
+    const later = new Date(Date.parse(state.manualCheck.completedAt) + 60000).toISOString();
+    state.accounts[0].last_success = later;
+    await refreshState();
+    await page.getByRole("alert").getByText(/Uma conta não pôde ser verificada/).waitFor();
+    state.accounts[1].last_success = later;
+    await refreshState();
+    await page.getByRole("alert").waitFor({ state: "detached" });
+    state.accounts.forEach((account) => { delete account.last_success; });
     state.manualCheck = { ...state.manualCheck, status: "failed", error: "CHECK_INTERRUPTED", results: undefined };
     await refreshState();
     await page.getByRole("alert").getByText(/A verificação foi interrompida no Mac/).waitFor();
