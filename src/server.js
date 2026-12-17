@@ -8,6 +8,7 @@ import { openStore, dashboardData } from "./storage.js";
 import { runChecks } from "./monitor.js";
 import { isBusy } from "./lock.js";
 import { activateCard } from "./cards.js";
+import { sendCardPhoto } from "./notifications.js";
 
 function localHosts() {
   const addresses = Object.values(os.networkInterfaces())
@@ -23,7 +24,7 @@ function localHosts() {
   );
 }
 
-export function createApp(db, check = runChecks, privateHost = tailscaleHost, activate = activateCard) {
+export function createApp(db, check = runChecks, privateHost = tailscaleHost, activate = activateCard, sendCard = sendCardPhoto) {
   const app = express();
   let running = false;
   let pendingCheck;
@@ -81,8 +82,13 @@ export function createApp(db, check = runChecks, privateHost = tailscaleHost, ac
     if (running || isBusy(db)) return res.status(409).json({ error: "BUSY" });
     running = true;
     try {
+      const previous = db.prepare("SELECT expires_at AS expiresAt FROM card_sessions WHERE account_id=? AND expires_at>?")
+        .get(accountId, Date.now());
       const card = await activate(db, accountId);
       res.json({ card, serverNow: Date.now() });
+      // Only a new authorization goes to Telegram, after the response so the dashboard does not wait.
+      if (card.expiresAt !== previous?.expiresAt) Promise.resolve().then(() => sendCard(db, accountId, card)).catch((error) =>
+        console.log(JSON.stringify({ at: new Date().toISOString(), event: "card_telegram_failed", account: accountId, code: error.message })));
     } catch (error) {
       console.log(JSON.stringify({ at: new Date().toISOString(), event: "card_failed", account: accountId, code: error.code || "UNKNOWN" }));
       res.status(error.code === "BUSY" ? 409 : 502).json({

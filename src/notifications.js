@@ -149,3 +149,31 @@ export async function flushNotifications(
   }
   return { configured: true, sent };
 }
+
+const cardTime = new Intl.DateTimeFormat("pt-PT", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Lisbon" });
+
+// The server calls this only for new authorizations; a reused one is not sent again.
+export async function sendCardPhoto(
+  db,
+  accountId,
+  { expiresAt },
+  {
+    token = process.env.TELEGRAM_BOT_TOKEN,
+    chatId = process.env.TELEGRAM_CHAT_ID,
+    fetchImpl = fetch,
+  } = {},
+) {
+  if (!token || !chatId) return false;
+  const { image } = db.prepare("SELECT image FROM card_sessions WHERE account_id=? AND expires_at=?").get(accountId, expiresAt);
+  const name = db.prepare("SELECT name FROM accounts WHERE id=?").get(accountId)?.name || accountId;
+  const form = new FormData();
+  form.append("chat_id", chatId);
+  form.append("caption", `💳 ${name} · Cartão ativo até ${cardTime.format(new Date(expiresAt))}`);
+  form.append("photo", new Blob([image], { type: "image/png" }), "cartao.png");
+  const response = await fetchImpl(`https://api.telegram.org/bot${token}/sendPhoto`, {
+    method: "POST", body: form, signal: AbortSignal.timeout(15000),
+  });
+  const result = await response.json();
+  if (!response.ok || !result.ok) throw Error(`TELEGRAM_${response.status}`);
+  return true;
+}
