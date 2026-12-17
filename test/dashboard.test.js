@@ -54,6 +54,9 @@ test("Store selection keeps coupons, comparison, history and account filters ali
     }));
     await page.route("**/api/state", (route) => route.fulfill({ json: state }));
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}`);
+    await page.locator(".comparison .brand").first().waitFor();
+    assert.equal(await page.getByRole("button", { name: "Comparar contas", exact: true }).getAttribute("aria-pressed"), "true");
+    await page.getByRole("button", { name: "Cupões", exact: true }).click();
     await page.getByRole("heading", { name: "Continente · 2 cupões" }).waitFor();
     const upcoming = page.locator(".coupon.upcoming");
     assert.equal(await upcoming.count(), 1);
@@ -102,11 +105,11 @@ test("Store selection keeps coupons, comparison, history and account filters ali
         .map(selector => getComputedStyle(document.querySelector(selector)).backgroundColor));
     const initialColors = await headerAndAccounts();
     assert.deepEqual(await stores.locator("button > span:last-child").allTextContents(),
-      ["Continente", "Galp", "Wells", "Pizza Hut", "Taco Bell", "KFC", "Pans & Company"]);
+      ["Continente", "Galp", "Pizza Hut", "Taco Bell", "KFC", "Pans & Company"]);
     assert.equal(await stores.getByRole("button", { name: /^Continente/ }).getAttribute("aria-pressed"), "true");
     assert.equal(await stores.getByRole("button", { name: "Galp: novos cupões" }).count(), 1);
-    assert.equal(await stores.getByRole("button", { name: "Wells", exact: true }).count(), 1);
-    assert.equal(await stores.locator(".store-circle img").count(), 7);
+    assert.equal(await stores.getByRole("button", { name: /^Wells/ }).count(), 0);
+    assert.equal(await stores.locator(".store-circle img").count(), 6);
     await page.waitForFunction(() => [...document.querySelectorAll(".store-circle img")]
       .every((image) => image.complete && image.naturalWidth > 0));
     for (const [brand, filename] of [["Pizza Hut", "pizza-hut"], ["Taco Bell", "taco-bell"], ["KFC", "kfc"], ["Pans & Company", "pans-company"]]) {
@@ -158,17 +161,13 @@ test("Store selection keeps coupons, comparison, history and account filters ali
     assert.match(await couponHistory.locator("article p").textContent(), /10 cênt\.\/L/);
 
     await page.getByRole("button", { name: "Cupões", exact: true }).click();
-    await stores.getByRole("button", { name: "Wells", exact: true }).click();
-    await page.getByRole("heading", { name: "Wells · 0 cupões" }).waitFor();
-    await page.getByRole("button", { name: "Comparar contas", exact: true }).click();
-    await page.getByText("Não existem ofertas atuais desta loja para comparar.").waitFor();
-    await page.getByRole("button", { name: "Cupões", exact: true }).click();
+    await stores.getByRole("button", { name: /^Pizza Hut/ }).click();
     await page.getByRole("combobox", { name: /^Estado/ }).selectOption("all");
-    await page.getByRole("heading", { name: "Wells · 1 cupão", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "Pizza Hut · 1 cupão", exact: true }).waitFor();
     await page.getByLabel("Expira até", { exact: true }).fill("2026-11-15");
-    await page.getByRole("heading", { name: "Wells · 0 cupões" }).waitFor();
+    await page.getByRole("heading", { name: "Pizza Hut · 0 cupões" }).waitFor();
     await page.getByRole("button", { name: "Limpar data" }).click();
-    await page.getByRole("heading", { name: "Wells · 1 cupão", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "Pizza Hut · 1 cupão", exact: true }).waitFor();
     await page.setViewportSize({ width: 320, height: 700 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
@@ -188,6 +187,7 @@ test("Store selection keeps coupons, comparison, history and account filters ali
       offer("Pizza Hut", "account-1", "other-store", { title: continenteTitle }),
     ] };
     await page.reload();
+    await page.getByRole("button", { name: "Cupões", exact: true }).click();
     await stores.getByRole("button", { name: /^Continente/ }).click();
     await page.locator(".filter-panel > summary").click();
     await page.getByRole("combobox", { name: /^Estado/ }).selectOption("all");
@@ -220,6 +220,7 @@ test("Store selection keeps coupons, comparison, history and account filters ali
       offer("Galp", "account-1", "fixed-with-rate", { title: "E · Bónus adicional ao desconto de 10CT/LT", discount: "2 €" }),
     ] };
     await page.reload();
+    await page.getByRole("button", { name: "Cupões", exact: true }).click();
     await page.getByRole("heading", { name: "Galp · 5 cupões", exact: true }).waitFor();
     assert.deepEqual((await page.locator(".coupon .discount strong").allTextContents()).map(text => text.trim()), ["8 cênt./L", "10 cênt./L", "2 €", "Ver imagem", "2 €"]);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -230,6 +231,7 @@ test("Store selection keeps coupons, comparison, history and account filters ali
     ];
     state = { ...state, coupons: additionalStoreLogos.map(([brand]) => offer(brand, "account-1", brand)) };
     await page.reload();
+    await page.getByRole("button", { name: "Cupões", exact: true }).click();
     await page.getByRole("heading", { name: "TacoBell · 1 cupão", exact: true }).waitFor();
     for (const [brand, filename] of additionalStoreLogos) {
       const button = stores.getByRole("button", { name: `${brand}: novos cupões`, exact: true });
@@ -237,17 +239,30 @@ test("Store selection keeps coupons, comparison, history and account filters ali
       assert.equal(await image.getAttribute("src"), `/stores/${filename}.png`);
       await image.evaluate((img) => img.decode());
     }
+    const storeScroller = page.locator(".store-selector");
+    assert.equal(await storeScroller.evaluate(el => getComputedStyle(el).scrollbarWidth), "none");
+    assert.equal(await storeScroller.evaluate(el => el.offsetHeight - el.clientHeight), 0);
+    assert.ok(await storeScroller.evaluate(el => el.scrollWidth > el.clientWidth));
+    const pageScroll = await page.evaluate(() => scrollY);
+    await storeScroller.hover();
+    await page.mouse.wheel(0, 120);
+    await page.waitForFunction(() => document.querySelector(".store-selector").scrollLeft > 0);
+    assert.equal(await page.evaluate(() => scrollY), pageScroll);
+    await page.mouse.wheel(0, -1000);
+    await page.waitForFunction(() => document.querySelector(".store-selector").scrollLeft === 0);
 
-    state = { ...state, coupons: [offer("Galp", "account-3", "g1")] };
+    state = { ...state, coupons: [offer("Galp", "account-3", "g1"), offer("Wells", "account-1", "w-expired", { status: "expired" }),
+      offer("KFC", "account-2", "k-removed", { status: "removed", present: false })] };
     await page.reload();
+    await page.getByRole("button", { name: "Cupões", exact: true }).click();
     await page.getByRole("heading", { name: "Galp · 1 cupão", exact: true }).waitFor();
-    assert.equal(await stores.getByRole("button").count(), 1);
+    assert.deepEqual(await stores.locator("button > span:last-child").allTextContents(), ["Galp"]);
     state = { ...state, coupons: [], events: [] };
     await page.reload();
-    await page.getByRole("heading", { name: "Ainda não existem cupões confirmados" }).waitFor();
-    assert.equal(await stores.count(), 0);
-    await page.getByRole("button", { name: "Comparar contas", exact: true }).click();
     await page.getByText("As ofertas aparecerão aqui após a primeira verificação.").waitFor();
+    assert.equal(await stores.count(), 0);
+    await page.getByRole("button", { name: "Cupões", exact: true }).click();
+    await page.getByRole("heading", { name: "Ainda não existem cupões confirmados" }).waitFor();
 
     state = {
       ...state,
@@ -256,6 +271,7 @@ test("Store selection keeps coupons, comparison, history and account filters ali
     };
     await page.reload();
     await page.getByRole("button", { name: "Usar cartão de Conta 4", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Cupões", exact: true }).click();
     await page.getByLabel("Filtros", { exact: true }).click();
     await page.getByRole("combobox", { name: /^Conta/ }).selectOption("account-4");
     await page.getByRole("heading", { name: "Continente · 1 cupão" }).waitFor();
@@ -380,7 +396,7 @@ test("Dashboard fits major responsive widths and keeps euro amounts on one line"
       })),
     } }));
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}`);
-    await page.locator(".coupon").first().waitFor();
+    await page.locator(".compare-value strong").first().waitFor();
     await page.evaluate(() => document.fonts.ready);
     for (const width of [320, 360, 390, 440, 600, 760, 761, 768, 820, 1024, 1280, 1440, 1920]) {
       await page.setViewportSize({ width, height: 900 });

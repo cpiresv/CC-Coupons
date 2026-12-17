@@ -1,5 +1,5 @@
 import { Check, CircleHelp, Clock3, RefreshCw, SlidersHorizontal, Star, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { readState, rememberCard } from "./offline.js";
 import CardControl from "./CardControl.jsx";
 
@@ -120,9 +120,27 @@ function Icon({ name }) {
   );
 }
 function StoreSelector({ stores, coupons, selected, account, onSelect }) {
-  if (!stores.length) return null;
+  const scroller = useRef(null);
+  const hasStores = stores.length > 0;
+  useEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    // Mouse wheels only scroll vertically; turn that into horizontal movement until an edge is reached.
+    const onWheel = (event) => {
+      if (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+      const max = element.scrollWidth - element.clientWidth;
+      if (max <= 0) return;
+      const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * element.clientWidth : event.deltaY;
+      if ((delta < 0 && element.scrollLeft <= 0) || (delta > 0 && element.scrollLeft >= max - 1)) return;
+      event.preventDefault();
+      element.scrollLeft += delta;
+    };
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => element.removeEventListener("wheel", onWheel);
+  }, [hasStores]);
+  if (!hasStores) return null;
   return (
-    <div className="store-selector" role="group" aria-label="Filtrar por loja">
+    <div className="store-selector" role="group" aria-label="Filtrar por loja" ref={scroller}>
       {stores.map((store) => {
         const hasNew = coupons.some(
           (c) => c.brand === store && c.isNew && c.present &&
@@ -180,11 +198,10 @@ function CouponDetails({ coupon }) {
     </details>
   );
 }
+const isCurrent = (c) => c.present && ["available", "upcoming"].includes(c.status);
 function Comparison({ coupons, accounts }) {
   const groups = new Map();
-  for (const c of coupons.filter(
-    (c) => c.present && !["expired", "used"].includes(c.status),
-  )) {
+  for (const c of coupons.filter(isCurrent)) {
     const key = [c.brand, c.description, c.startDate, c.endDate].join("|");
     if (!groups.has(key)) groups.set(key, { coupon: c, accounts: {} });
     const group = groups.get(key);
@@ -273,7 +290,7 @@ export default function App() {
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [activating, setActivating] = useState(null);
-  const [tab, setTab] = useState("coupons"),
+  const [tab, setTab] = useState("compare"),
     [store, setStore] = useState("Continente"),
     [account, setAccount] = useState("all"),
     [status, setStatus] = useState("current"),
@@ -404,7 +421,7 @@ export default function App() {
   const stores = [...new Set([
     ...Object.keys(storeLogos),
     ...coupons.map((c) => c.brand),
-  ])].filter((brand) => coupons.some((c) => c.brand === brand));
+  ])].filter((brand) => coupons.some((c) => c.brand === brand && isCurrent(c)));
   const selectedStore = stores.includes(store) ? store : stores[0];
   const storeCoupons = coupons.filter((c) => c.brand === selectedStore);
   const accountCoupons = storeCoupons.filter(

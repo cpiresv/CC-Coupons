@@ -42,6 +42,7 @@ test("Built PWA survives an offline browser restart and reconnects without repla
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(url);
+    await page.getByRole("button", { name: "Cupões", exact: true }).click();
     await page.getByRole("heading", { name: "Continente · 1 cupão", exact: true }).waitFor();
     await page.evaluate(() => navigator.serviceWorker.ready);
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
@@ -78,6 +79,7 @@ test("Built PWA survives an offline browser restart and reconnects without repla
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(url);
     await page.getByText(/A mostrar a cópia guardada/).waitFor();
+    await page.getByRole("button", { name: "Cupões", exact: true }).click();
     assert.equal(await page.locator(".coupon").count(), 1);
     assert.equal(await page.getByRole("button", { name: "Verificar cupões" }).isDisabled(), true);
     await page.locator(".coupon summary").click();
@@ -203,6 +205,7 @@ test("PWA upgrades existing tabs automatically without clearing data or replayin
     await context.setOffline(true);
     await page.reload();
     await page.getByText(/A mostrar a cópia guardada/).waitFor();
+    await page.getByRole("button", { name: "Cupões", exact: true }).click();
     assert.equal(await page.locator(".coupon").count(), 1);
     broken = false;
     await context.setOffline(false);
