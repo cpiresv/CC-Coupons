@@ -10,15 +10,18 @@ import { acquireLock } from "./lock.js";
 const execute = promisify(execFile);
 const visible = (node) => !node.hidden && !node["off-screen"];
 const label = (node) => node.text || node["content-desc"] || "";
+// The app's Usar Cartão sheet has no stable screen label; its close button identifies it.
+const cardScreen = (ns) => ns.some((n) => n["resource-id"] === "CloseUseCard" && visible(n));
+const appRoot = (n) => n["resource-id"] === "android:id/content" && visible(n);
 
 export async function openCardScreen(device) {
   let nodes = await device.waitFor((ns) => ns.some((n) => n["resource-id"] === "UseCardLink" && visible(n)));
   await device.tap(nodes.find((n) => n["resource-id"] === "UseCardLink" && visible(n)), nodes);
-  nodes = await device.waitFor((ns) => ns.some((n) => label(n) === "UseCardCode") ||
+  nodes = await device.waitFor((ns) => cardScreen(ns) ||
     ns.some((n) => /-Skip$/.test(n["resource-id"] || "") && label(n) === "Saltar" && visible(n)));
   const skip = nodes.find((n) => /-Skip$/.test(n["resource-id"] || "") && label(n) === "Saltar" && visible(n));
   if (skip) await device.tap(skip, nodes);
-  return device.waitFor((ns) => ns.some((n) => label(n) === "UseCardCode") &&
+  return device.waitFor((ns) => cardScreen(ns) && ns.some(appRoot) &&
     ns.some((n) => n["resource-id"] === "UniqueCodeParentContainer" && visible(n)) &&
     ns.some((n) => label(n) === "codigo de barras" && visible(n)));
 }
@@ -26,7 +29,7 @@ export async function openCardScreen(device) {
 export function cardBounds(nodes) {
   const bounds = (node) => node?.bounds?.match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/)?.slice(1).map(Number);
   const card = bounds(nodes.find((n) => n["resource-id"] === "UniqueCodeParentContainer" && visible(n)));
-  const screen = bounds(nodes.find((n) => label(n) === "UseCardCode" && visible(n)));
+  const screen = bounds(nodes.find(appRoot));
   if (!card || !screen || screen[0] !== 0 || screen[1] !== 0 ||
       ![...card, ...screen].every(Number.isSafeInteger) || card[2] <= card[0] || card[3] <= card[1] ||
       card[2] > screen[2] || card[3] > screen[3]) throw new CheckError("LAYOUT_CHANGED");

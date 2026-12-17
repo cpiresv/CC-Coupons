@@ -84,6 +84,7 @@ export function createApp(db, check = runChecks, privateHost = tailscaleHost, ac
       const card = await activate(db, accountId);
       res.json({ card, serverNow: Date.now() });
     } catch (error) {
+      console.log(JSON.stringify({ at: new Date().toISOString(), event: "card_failed", account: accountId, code: error.code || "UNKNOWN" }));
       res.status(error.code === "BUSY" ? 409 : 502).json({
         error: ["BUSY", "AUTH_REQUIRED", "CARD_EXPIRED"].includes(error.code) ? error.code : "CARD_UNCONFIRMED",
       });

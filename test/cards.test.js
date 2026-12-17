@@ -16,7 +16,7 @@ const execute = promisify(execFile);
 const node = (id, text, bounds) => ({ "resource-id": id, text, bounds });
 const home = [node("UseCardLink", "Usar Cartão")];
 const selection = [node("b38-Skip", "Saltar"), node("b38-SelectAll3", "Selecionar todos")];
-const authorized = [node("", "UseCardCode", "[0,0][600,1000]"),
+const authorized = [node("android:id/content", "", "[0,0][600,1000]"), node("CloseUseCard", ""),
   node("UniqueCodeParentContainer", "", "[50,200][550,600]"), node("", "codigo de barras")];
 
 function fakeDevice(capture) {
@@ -39,7 +39,8 @@ test("Card navigation skips coupons and validates the observed authorization bou
   assert.deepEqual(cardBounds(authorized), [50, 200, 550, 600, 600, 1000]);
   for (const bounds of [undefined, "[0,0][0,0]", "[0,0][601,1000]", "[0,700][550,600]"])
     assert.throws(() => cardBounds([authorized[0], node("UniqueCodeParentContainer", "", bounds)]), { code: "LAYOUT_CHANGED" });
-  assert.throws(() => cardBounds([authorized[0], { ...authorized[1], hidden: true }]), { code: "LAYOUT_CHANGED" });
+  assert.throws(() => cardBounds([authorized[0], { ...authorized[2], hidden: true }]), { code: "LAYOUT_CHANGED" });
+  assert.throws(() => cardBounds([{ ...authorized[0], hidden: true }, authorized[2]]), { code: "LAYOUT_CHANGED" });
 });
 
 test("Real macOS recognition confirms the timer and barcode; activation persists without renewing or crossing accounts", { skip: process.platform !== "darwin" }, async () => {
