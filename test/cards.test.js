@@ -10,6 +10,7 @@ import { activateCard, cardBounds, openCardScreen } from "../src/cards.js";
 import { openStore, dashboardData } from "../src/storage.js";
 import { acquireLock, isBusy } from "../src/lock.js";
 import { createApp } from "../src/server.js";
+import { sendCardPhoto } from "../src/notifications.js";
 import { port } from "../src/config.js";
 
 const execute = promisify(execFile);
@@ -80,14 +81,17 @@ test("Real macOS recognition confirms the timer and barcode; activation persists
 test("Card API enforces account, origin, JSON, operation locks and image expiry", async () => {
   const db = openStore(":memory:");
   let finish, calls = 0, fail = false;
+  const sent = [];
   const expiresAt = Date.now() + 600000;
   const server = createApp(db, async () => [], "", async (_db, id) => {
     calls++;
     if (fail) throw Error("sensitive internal details");
+    const existing = db.prepare("SELECT expires_at AS expiresAt FROM card_sessions WHERE account_id=?").get(id);
+    if (existing) return { ...existing };
     await new Promise(resolve => { finish = resolve; });
     db.prepare("INSERT INTO card_sessions VALUES(?,?,?)").run(id, expiresAt, Buffer.from("image"));
     return { expiresAt };
-  }).listen(0, "127.0.0.1");
+  }, async (_db, id, card) => { sent.push([id, card]); }).listen(0, "127.0.0.1");
   await new Promise(resolve => server.once("listening", resolve));
   const headers = { Host: `localhost:${port}`, Origin: `http://localhost:${port}`, "Content-Type": "application/json" };
   const request = (pathname, { method = "GET", extra = {}, body } = {}) => new Promise((resolve, reject) => {
@@ -113,6 +117,11 @@ test("Card API enforces account, origin, JSON, operation locks and image expiry"
     finish();
     assert.equal((await pending).status, 200);
     assert.equal(calls, 1);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(sent, [["account-1", { expiresAt }]]);
+    assert.deepEqual(JSON.parse((await activate("account-1")).body).card, { expiresAt });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(sent.length, 1);
     const image = await request(`/api/cards/account-1/image?expiresAt=${expiresAt}`);
     assert.equal(image.status, 200);
     assert.equal(image.headers["cache-control"], "no-store");
@@ -125,6 +134,30 @@ test("Card API enforces account, origin, JSON, operation locks and image expiry"
     const failure = await activate("account-2");
     assert.equal(failure.status, 502);
     assert.deepEqual(JSON.parse(failure.body), { error: "CARD_UNCONFIRMED" });
+    assert.equal(sent.length, 1);
     assert.equal(JSON.parse((await request("/api/state")).body).running, false);
   } finally { await new Promise(resolve => server.close(resolve)); db.close(); }
+});
+
+test("Telegram receives the card authorization as a photo", async () => {
+  const db = openStore(":memory:");
+  const expiresAt = Date.UTC(2026, 11, 17, 22, 47, 38);
+  const requests = [];
+  const fetchImpl = async (url, options) => {
+    requests.push({ url, form: options.body });
+    return { ok: true, status: 200, json: async () => ({ ok: true }) };
+  };
+  try {
+    assert.equal(await sendCardPhoto(db, "account-1", { expiresAt }, { token: "", chatId: "", fetchImpl }), false);
+    db.prepare("INSERT INTO card_sessions VALUES(?,?,?)").run("account-1", expiresAt, Buffer.from("png-bytes"));
+    assert.equal(await sendCardPhoto(db, "account-1", { expiresAt }, { token: "TOKEN", chatId: "42", fetchImpl }), true);
+    assert.equal(requests.length, 1);
+    const { url, form } = requests[0];
+    assert.equal(url, "https://api.telegram.org/botTOKEN/sendPhoto");
+    assert.equal(form.get("chat_id"), "42");
+    const { name } = db.prepare("SELECT name FROM accounts WHERE id='account-1'").get();
+    assert.equal(form.get("caption"), `💳 ${name} · Cartão ativo até 22:47`);
+    assert.equal(form.get("photo").type, "image/png");
+    assert.equal(Buffer.from(await form.get("photo").arrayBuffer()).toString(), "png-bytes");
+  } finally { db.close(); }
 });
