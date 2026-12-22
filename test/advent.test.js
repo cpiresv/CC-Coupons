@@ -178,6 +178,9 @@ test("A day tap needs a visible award title and close control to confirm the rew
     await assert.rejects(prepareAdventCalendar(device, new Date("2026-12-12T10:00:00Z")), { code: "ADVENT_REWARD_UNCONFIRMED" });
     assert.deepEqual(device.taps, ["b2-House12"]);
   }
+  // A blank popup can cover the calendar after the tap. The app is still in front, so recovery restarts it.
+  const blankPopup = deviceAt(game, [node("pt.continente.ContinenteTelemovel:id/action_bar_root"), node("reactContainer")]);
+  await assert.rejects(prepareAdventCalendar(blankPopup, new Date("2026-12-12T10:00:00Z")), { code: "ADVENT_REWARD_UNCONFIRMED" });
   const unexpected = deviceAt(game, [node("unexpected")]);
   await assert.rejects(prepareAdventCalendar(unexpected, new Date("2026-12-12T10:00:00Z")), { code: "LAYOUT_CHANGED" });
 });

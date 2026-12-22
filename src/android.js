@@ -313,6 +313,7 @@ export async function waitForAndroid(device, predicate, { timeout = 45000, manua
   throw readError || new CheckError("LAYOUT_CHANGED");
 }
 
+const appInFront = ns => ns.some(n => n["resource-id"]?.startsWith(`${app}:id/`));
 const calendarScreen = ns => ns.some(n => visible(n) && n["resource-id"] === "ChristmasCalendar");
 const home = ns => ns.some(n => visible(n) && n["resource-id"]?.endsWith("-CouponsLink"));
 const adventHome = ns => home(ns) && !calendarScreen(ns);
@@ -330,12 +331,40 @@ export function androidAccountFingerprint(nodes) {
   return createHash("sha256").update(label(numbers[0])).digest("hex");
 }
 
-export async function readAndroidAccountFingerprint(device) {
-  let nodes = await device.waitFor(ns => ns.some(accountAvatar) || calendarScreen(ns), { timeout: 90000 });
-  if (calendarScreen(nodes)) {
-    await device.back();
-    nodes = await device.waitFor(ns => ns.some(accountAvatar) && !calendarScreen(ns));
+// The app can open on the calendar at launch, and it can ignore Back while the calendar loads.
+async function leaveCalendar(device, nodes, left) {
+  for (const step of ["in-app back", "back key", "restart", "in-app back", "back key"]) {
+    const back = nodes.find(n => visible(n) && n["resource-id"]?.endsWith("-Back") && label(n) === "Voltar página anterior");
+    if (step === "restart") await device.restartApp();
+    else if (step === "in-app back" && back) {
+      try { await device.tap(back, nodes); }
+      catch (error) { if (!missingTarget(error)) throw error; }
+    }
+    else await device.back();
+    try {
+      nodes = await device.waitFor(ns => left(ns) || (step === "restart" && calendarScreen(ns)),
+        { timeout: step === "restart" ? 90000 : 15000 });
+      if (left(nodes)) return nodes;
+    } catch (error) {
+      if (error.code !== "LAYOUT_CHANGED") throw error;
+      nodes = await device.read();
+    }
   }
+  throw new CheckError("LAYOUT_CHANGED");
+}
+
+const homeOrCalendar = ns => ns.some(accountAvatar) || calendarScreen(ns);
+
+export async function readAndroidAccountFingerprint(device) {
+  let nodes;
+  try { nodes = await device.waitFor(homeOrCalendar, { timeout: 90000 }); }
+  catch (error) {
+    // A cold start can stay on a black screen. One restart recovers it.
+    if (error.code !== "LAYOUT_CHANGED") throw error;
+    await device.restartApp();
+    nodes = await device.waitFor(homeOrCalendar, { timeout: 90000 });
+  }
+  if (calendarScreen(nodes)) nodes = await leaveCalendar(device, nodes, ns => ns.some(accountAvatar) && !calendarScreen(ns));
   const profile = await navigate(device, nodes, nodes.find(accountAvatar), ns => !!androidAccountFingerprint(ns));
   const fingerprint = androidAccountFingerprint(profile);
   const back = profile.find(n => visible(n) && n["resource-id"]?.endsWith("-Back") && label(n) === "Voltar página anterior");
@@ -431,7 +460,8 @@ export async function prepareAdventCalendar(device, now) {
       if (error.code !== "LAYOUT_CHANGED") throw error;
       nodes = await device.read();
       if (!rewardScreen(nodes)) {
-        if (!calendarScreen(nodes) && !adventHome(nodes)) throw error;
+        // A blank popup can cover the calendar. While the app is in front, a restart recovers it.
+        if (!calendarScreen(nodes) && !adventHome(nodes) && !appInFront(nodes)) throw error;
         throw new CheckError("ADVENT_REWARD_UNCONFIRMED");
       }
     }
@@ -445,10 +475,7 @@ export async function prepareAdventCalendar(device, now) {
 async function reopenHomeAfterAdvent(device) {
   await device.restartApp();
   const nodes = await device.waitFor(ns => adventHome(ns) || calendarScreen(ns), { timeout: 90000 });
-  if (calendarScreen(nodes)) {
-    await device.back();
-    await device.waitFor(adventHome);
-  }
+  if (calendarScreen(nodes)) await leaveCalendar(device, nodes, adventHome);
 }
 
 export async function readWithAdventCalendar(device, readAccount, { onReward = () => {}, onUnconfirmed = () => {}, now } = {}) {

@@ -110,6 +110,80 @@ test("Android identity requires a unique account number in the profile and retur
   assert.deepEqual(tapped, [avatar, back]);
 });
 
+test("A calendar that opens at launch is left before identity verification, even when Back is ignored", async t => {
+  const number = node(undefined, "1234567890123");
+  const section = node("Client_AccountNumber", "", { children: [number] });
+  const avatar = node("UserAvatar_Homepage", "");
+  const profileBack = node("b2-b1-Back", "Voltar página anterior");
+  const calendarBack = node("b2-b1-b1-Back", "Voltar página anterior");
+  const launchCalendar = [node("ChristmasCalendar", ""), calendarBack];
+  const expected = createHash("sha256").update(number.text).digest("hex");
+  const scenario = (leaveOn) => {
+    let screen = launchCalendar;
+    const steps = [];
+    const device = {
+      read: async () => screen,
+      async waitFor(predicate) {
+        if (!predicate(screen)) throw new CheckError("LAYOUT_CHANGED");
+        return screen;
+      },
+      async back() {
+        steps.push("key");
+        if (leaveOn === "key") screen = [avatar];
+      },
+      async restartApp() {
+        steps.push("restart");
+        screen = leaveOn === "restart" ? [avatar] : launchCalendar;
+      },
+      async tap(target) {
+        if (target === calendarBack) {
+          steps.push("in-app");
+          if (leaveOn === "in-app") screen = [avatar];
+        } else if (target === avatar) screen = [section, profileBack];
+        else if (target === profileBack) screen = [avatar];
+        else assert.fail("Unexpected control");
+      },
+    };
+    return { device, steps };
+  };
+  for (const [leaveOn, steps] of [
+    ["in-app", ["in-app"]],
+    ["key", ["in-app", "key"]],
+    ["restart", ["in-app", "key", "restart"]],
+  ]) {
+    await t.test(`Leaves through ${leaveOn}`, async () => {
+      const run = scenario(leaveOn);
+      assert.equal(await readAndroidAccountFingerprint(run.device), expected);
+      assert.deepEqual(run.steps, steps);
+    });
+  }
+  await t.test("A calendar that never closes still fails", async () => {
+    const run = scenario("never");
+    await assert.rejects(readAndroidAccountFingerprint(run.device), { code: "LAYOUT_CHANGED" });
+    assert.deepEqual(run.steps, ["in-app", "key", "restart", "in-app", "key"]);
+  });
+});
+
+test("A launch that never shows Home or the calendar restarts the app once before identity verification", async () => {
+  const number = node(undefined, "1234567890123");
+  const section = node("Client_AccountNumber", "", { children: [number] });
+  const avatar = node("UserAvatar_Homepage", "");
+  const back = node("b2-b1-Back", "Voltar página anterior");
+  let screen = [];
+  let restarts = 0;
+  const device = {
+    read: async () => screen,
+    async waitFor(predicate) {
+      if (!predicate(screen)) throw new CheckError("LAYOUT_CHANGED");
+      return screen;
+    },
+    async restartApp() { restarts++; screen = [avatar]; },
+    async tap(target) { screen = target === avatar ? [section, back] : [avatar]; },
+  };
+  assert.equal(await readAndroidAccountFingerprint(device), createHash("sha256").update(number.text).digest("hex"));
+  assert.equal(restarts, 1);
+});
+
 test("The exclusive coupon popup closes before account identity verification", async () => {
   const avatar = node("UserAvatar_Homepage", "");
   const number = node(undefined, "1234567890123");
