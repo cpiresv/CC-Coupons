@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import http from "node:http";
+import { port } from "../src/config.js";
 import { captureScreen, failureScreen, listFailures, personalWords, saveFailure } from "../src/failures.js";
 import { layoutNodes } from "../src/screens.js";
+import { createApp } from "../src/server.js";
 import { openStore } from "../src/storage.js";
 
 const text = (value, extra = {}) => ({ class: "android.widget.TextView", text: value, bounds: "[0,0][500,100]", ...extra });
@@ -26,7 +29,7 @@ test("A saved screen keeps the structure and the wording of the app, without nam
   assert.doesNotMatch(captureScreen(screen([popup(text("Sicrano, veja o novo cupão"))])), /Sicrano/);
 });
 
-test("The history keeps the last 60 failures and returns a readable screen", () => {
+test("The history keeps the last 60 failures and returns a readable screen", async () => {
   const db = openStore(":memory:");
   try {
     const saved = captureScreen(screen([text("Cupões", { "resource-id": "b1-CouponsLink", interactions: ["CLICKABLE"] })]));
@@ -36,5 +39,16 @@ test("The history keeps the last 60 failures and returns a readable screen", () 
     assert.deepEqual([failures[0].step, failures.at(-1).step], ["Galp 65/65", "Galp 6/65"]);
     assert.match(failureScreen(db, failures[0].id), /b1-CouponsLink "Cupões" \[botão\]/);
     assert.equal(failureScreen(db, failures[1].id), null);
+    const server = createApp(db).listen(0, "127.0.0.1");
+    try {
+      await new Promise((resolve) => server.once("listening", resolve));
+      const get = (id) => new Promise((resolve, reject) => http.get({
+        port: server.address().port, path: `/api/failures/${id}/screen`, headers: { Host: `127.0.0.1:${port}` },
+      }, async (response) => resolve({ status: response.statusCode, type: response.headers["content-type"], body: (await response.toArray()).join("") })).on("error", reject));
+      const response = await get(failures[0].id);
+      assert.match(response.type, /text\/plain/);
+      assert.match(response.body, /b1-CouponsLink/);
+      assert.deepEqual([(await get(failures[1].id)).status, (await get("abc")).status], [404, 404]);
+    } finally { server.close(); }
   } finally { db.close(); }
 });

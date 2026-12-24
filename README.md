@@ -94,6 +94,10 @@ Daily and manual checks also read each account's spendable balance from the offi
 
 **Histórico → Alterações de saldo** shows the detected increases and decreases, the previous and new balances, and the check time. Each account starts from its last saved balance or its first confirmed reading. Only changes between successful readings are recorded. The dashboard shows the latest 200 balance changes, and SQLite retains the full history.
 
+**Histórico → Falhas das verificações** lists the last 60 failures: time, account, reason, step, app version, and whether the second try worked. **Ver ecrã guardado** shows the outline of the screen at that moment. Names, numbers, addresses, form fields and amounts are removed before the screen is saved in SQLite (`check_failures`).
+
+The line above the accounts shows the result of the day. If an account has no good reading today, it names the account, the reason, and what to do.
+
 The balance is read before coupons, using macOS Vision on the observed balance region. Lifetime savings (**Já ganhou**) and coupon discounts are excluded. An unreadable balance preserves the previous amount and timestamp, displays a failed-update message, and lets coupon collection continue. A later coupon failure does not discard a balance already confirmed during that check.
 
 All account checks read the official app's accessibility tree. The same manual check, dashboard button, daily schedule, history, comparison, and Telegram outbox process its coupons. The collector discovers store names from the full accessibility tree, including off-screen tabs. It reveals the store row vertically, then swipes horizontally to reach tabs on either side.
@@ -153,7 +157,9 @@ In dedicated mode, create the fourth device from the table above and install the
 
 While waiting for a screen, temporary reader timeouts and missing layout roots retry within the readiness deadline without rebooting the device. The `CECE001` and `OEAE001` dialogs and the “Ocorreu um erro!” and “Sem ligação à internet” offline screens share a limit of two “Tentar Novamente” attempts within that deadline. Persistent failures still use the bounded account retry policy.
 
-The reader closes the observed “AJUDE-NOS A MELHORAR” rating popup through its “fechar avaliação” control before accepting the covered screen as ready. It never selects stars or submits a rating. Closing is limited to two attempts per readiness wait; an absent or ambiguous close control fails safely.
+The reader recognises a popup by its structure (a dialog window or an overlay above the screen), not by its text alone. It closes a popup only with a safe control: a close button, “Agora não” or a similar refusal, or one press of Back when the popup has no control. It never accepts, buys, subscribes, activates, signs out or gives consent, and it never selects stars in the rating popup. A popup that asks for a decision (new terms, a consent, a forced update) stops the check of that account with `APP_DECISION_REQUIRED` or `APP_UPDATE_REQUIRED`. Each popup is closed at most twice, and each wait closes at most four popups.
+
+Coupon, balance and account screens are recognised by several signs. The observed control identifier is used first. If it is missing, two of three other signs must agree (label, position, type). A screen that does not reach this level is still an error; the reader does not guess.
 
 The reader also closes the exclusive-coupon announcement before verifying the account or reading coupons. It requires one visible “Fechar” control inside the announcement. It attempts to close the announcement at most twice per readiness wait. If an unexpected app layout blocks account verification, the collector saves the current screen in the account's error diagnostics.
 
@@ -176,7 +182,7 @@ npm run check -- account-2
 npm run check -- account-3
 ```
 
-The dashboard's account filter also selects the account for its check button. A failed account does not prevent the remaining accounts from being checked. Network and Android control failures receive at most three attempts, separated by 5 and 10 seconds. Authentication and layout failures stop without repeated scraping.
+The dashboard's account filter also selects the account for its check button. A failed account does not prevent the remaining accounts from being checked. Network and Android control failures receive at most three attempts, separated by 5 and 10 seconds. A changed or unknown screen gets one second try, after all other accounts, with a fresh start of the emulator and the app. Authentication failures, app updates and decisions stop without a second try, and the check never signs in by itself.
 
 If the portal returns its homepage, the checker follows the observed account menu to Cupões. A resulting login form is reported as an expired session, instead of a layout change.
 
@@ -277,7 +283,7 @@ npm test
 npm run build
 ```
 
-Tests cover date parsing/DST, expiry boundaries, observed markup in a real headless Chrome instance, failed extraction preservation, account separation, history, deduplication, process locks, Telegram delivery outcomes, the schedule gate, local API request checks, Android detail parsing and complete-store collection, and mobile store selection across coupon, comparison, and history views. Dashboard tests use synthetic offers. Telegram tests use a fake transport and do not contact recipients.
+Tests cover date parsing/DST, expiry boundaries, observed markup in a real headless Chrome instance, failed extraction preservation, account separation, history, deduplication, process locks, Telegram delivery outcomes, the schedule gate, local API request checks, Android detail parsing and complete-store collection, and mobile store selection across coupon, comparison, and history views. `test/simulator.test.js` replays invented app screens with 66 breakages (unknown popups, moved or renamed controls, slow screens, lost sessions) through the real check. Dashboard tests use synthetic offers. Telegram tests use a fake transport and do not contact recipients.
 
 PWA tests build the production app and restart a persistent headless browser offline. They verify installability, icon sizes, saved coupon details, account comparison, disabled checks, and recovery without replayed requests. Update tests cover migration from an older cached app, two open tabs, automatic foreground checks, preserved cookies and local storage, failed downloads, and offline recovery. Offline unit tests cover expired coupons, stale running state, unavailable storage, corrupt snapshots, and access denials. These checks do not prove installation on a physical iPhone.
 
@@ -287,6 +293,9 @@ The live check establishes current portal access, not permanent authentication. 
 
 - `src/auth.js`: independent profiles, interactive login, scoped Chrome import, screenshots.
 - `src/android.js`: dedicated emulator lifecycle, manual app login, and accessibility-based coupon collection.
+- `src/screens.js`: recognition of app screens and popups, and the choice of a safe close control.
+- `src/failures.js`: failure history and removal of personal data from saved screens.
+- `src/status.js`: result of the day for each account, shared with the dashboard.
 - `src/extraction.js`: observed portal navigation and coupon parsing.
 - `src/storage.js`, `src/dates.js`: SQLite, comparison/history, and Lisbon dates.
 - `src/notifications.js`: Telegram outbox dispatch and deduplication.

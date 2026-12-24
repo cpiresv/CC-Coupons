@@ -295,6 +295,12 @@ Matching offers share one identity and date range, then display each account's v
 
 The history view respects the selected account. Timestamp, change type, account name, offer title, discount, and expiry form each ruled record. A native **Ver alteração** disclosure reveals **Antes** and **Depois** when previous values exist. The visible list states its 200-event limit and explains that the complete history stays in the local database.
 
+**Falhas das verificações** uses the same ruled records for the last 60 failed checks. It shows five first. A native **Ver ecrã guardado** disclosure loads the saved screen outline in a scrolling block.
+
+### Result of the Day
+
+One line above the account strip states whether every account was read today. If something needs attention, the line becomes an amber notice with one ruled row per account: reason first, then the action in semibold. It is hidden while a check runs.
+
 ### Feedback and Empty States
 
 Errors use the rust message treatment with `role="alert"`. Successful checks and initial loading use `role="status"`. Confirmation banners use pale red with dark red text. Empty copy distinguishes a filter with no matches from an account with no confirmed records. Preserved records remain accompanied by the failed-check state. Footer text reports portal limitations, configured notification state, and schedule context without implying delivery proof.

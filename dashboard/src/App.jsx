@@ -2,6 +2,9 @@ import { Check, CircleHelp, Clock3, RefreshCw, SlidersHorizontal, Star, X } from
 import { useEffect, useRef, useState } from "react";
 import { readState, rememberCard } from "./offline.js";
 import CardControl from "./CardControl.jsx";
+import CheckFailures from "./CheckFailures.jsx";
+import DayStatus from "./DayStatus.jsx";
+import { needsOpenApp } from "../../src/status.js";
 
 const euros = new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" });
 const signedEuros = new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR", signDisplay: "always" });
@@ -281,6 +284,7 @@ function checkStep({ stage, brand, read, total, count }) {
     coupons: "A ler cupões",
     saving: "A guardar cupões",
     retrying: "A preparar nova tentativa",
+    second_try: "Segunda tentativa no fim",
     failed: "Verificação falhou",
   }[stage] || "A verificar";
 }
@@ -523,6 +527,7 @@ export default function App() {
         )}
         {data && (
           <>
+            <DayStatus data={data} checking={checking} />
             <section className="accounts" aria-label="Estado das contas" data-count={data.accounts.length} style={{ "--account-count": data.accounts.length }}>
               {data.accounts.map((a) => (
                 <div className="account" key={a.id}>
@@ -571,18 +576,20 @@ export default function App() {
                           : "A última tentativa falhou. Os dados anteriores foram mantidos."}
                     </p>
                   )}
-                  {(a.auth !== "ready" || a.error) && (
+                  {(a.auth !== "ready" || needsOpenApp(a.error)) && (
                     <details className="login-help">
                       <summary>
                         {a.error === "MANUAL_VERIFICATION"
                           ? "Como verificar o navegador"
-                          : "Como iniciar sessão"}
+                          : a.auth === "ready" ? "Como abrir a app" : "Como iniciar sessão"}
                       </summary>
                       <p>No Terminal, dentro desta pasta:</p>
                       <code>npm run login -- {a.id}</code>
                       <p>
                         {a.source === "android"
-                          ? "Inicie sessão na app Cartão Continente do emulador. Depois, volte a verificar esta conta."
+                          ? a.auth === "ready"
+                            ? "Resolva o pedido na app Cartão Continente do emulador. Depois, volte a verificar esta conta."
+                            : "Inicie sessão na app Cartão Continente do emulador. Depois, volte a verificar esta conta."
                           : a.error === "MANUAL_VERIFICATION"
                           ? "Conclua qualquer verificação apresentada pelo site. Se a página continuar em branco, contacte o apoio Cartão Continente. Repetir o SMS pode não resolver este bloqueio."
                           : "Conclua o SMS apenas no site. A janela fecha ao terminar."}
@@ -761,6 +768,9 @@ export default function App() {
             )}
             {tab === "history" && (
               <BalanceHistory changes={data.balanceChanges || []} account={account} accountName={accountName} />
+            )}
+            {tab === "history" && (
+              <CheckFailures failures={data.failures || []} account={account} accountName={accountName} offline={data.offline} />
             )}
             {tab === "history" && (
               <section aria-label="Histórico de alterações" className="history">

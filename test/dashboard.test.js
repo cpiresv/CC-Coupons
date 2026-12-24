@@ -427,3 +427,62 @@ test("Dashboard fits major responsive widths and keeps euro amounts on one line"
     await server.close();
   }
 });
+
+test("The dashboard says which account was not read today, what to do, and shows the saved screens", async () => {
+  const server = await createServer({ server: { host: "127.0.0.1", port: 0 }, logLevel: "silent" });
+  let browser;
+  try {
+    await server.listen();
+    browser = await chromium.launch({ channel: "chrome", headless: true });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
+    page.setDefaultTimeout(8000);
+    const read = { auth: "ready", source: "android", error: null, last_success: "2026-12-24T09:12:00Z", balance: { cents: 1234, checkedAt: "2026-12-24T09:11:00Z", error: 0 } };
+    const old = { last_success: "2026-12-23T09:12:00Z", balance: { cents: 500, checkedAt: "2026-12-23T09:11:00Z", error: 0 } };
+    const failure = (id, accountId, extra) => ({ id, accountId, at: "2026-12-24T09:20:00Z", code: "LAYOUT_CHANGED", detail: null, stage: "coupons", step: "Galp 3/12", appVersion: "9.8.7", recovered: false, hasScreen: true, ...extra });
+    const state = {
+      accounts: [
+        { ...read, id: "account-1", name: "Conta 1" },
+        { ...read, ...old, id: "account-2", name: "Conta 2", error: "LAYOUT_CHANGED" },
+        { ...read, ...old, id: "account-3", name: "Conta 3", error: "AUTH_REQUIRED", auth: "required" },
+        { ...read, id: "account-4", name: "Conta 4", balance: { ...read.balance, error: 1 } },
+      ],
+      failures: [failure(3, "account-2"), failure(2, "account-3", { code: "AUTH_REQUIRED", stage: "opening", step: null }), failure(1, "account-1", { recovered: true })],
+      coupons: [], events: [], notifications: [], balanceChanges: [], running: false, dailyTime: "09:00", serverNow: Date.parse("2026-12-24T12:00:00Z"),
+    };
+    await page.route("**/api/state", (route) => route.fulfill({ json: state }));
+    await page.route("**/api/failures/3/screen", (route) => route.fulfill({ contentType: "text/plain; charset=utf-8", body: 'b1-CouponsLink "Cupões" [botão]' }));
+    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}`);
+    const today = page.getByRole("region", { name: "Leitura de hoje" });
+    await today.getByText("Hoje: 2 de 4 contas lidas.").waitFor();
+    const rows = today.getByRole("listitem");
+    assert.equal(await rows.count(), 2);
+    assert.match(await rows.nth(0).innerText(), /Conta 2[\s\S]*não reconheceu[\s\S]*Verifique novamente/);
+    assert.match(await rows.nth(1).innerText(), /Conta 3[\s\S]*Inicie sessão nesta conta/);
+    assert.match(await today.innerText(), /saldo não foi atualizado: Conta 4/);
+    // Only the account that must sign in shows the login steps.
+    assert.equal(await page.locator(".login-help").count(), 1);
+    await page.getByRole("button", { name: "Histórico", exact: true }).click();
+    const failures = page.getByRole("region", { name: "Falhas das verificações" });
+    assert.equal(await failures.locator("article").count(), 3);
+    await failures.getByText("Resolvida na segunda tentativa.").waitFor();
+    await failures.getByText("Ver ecrã guardado").first().click();
+    await failures.getByText('b1-CouponsLink "Cupões" [botão]').waitFor();
+    if (process.env.PICTURES) {
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: `${process.env.PICTURES}/20-coupon-check-desktop.png`, fullPage: true });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await failures.scrollIntoViewIfNeeded();
+      await failures.evaluate((element) => element.scrollIntoView());
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: `${process.env.PICTURES}/20-coupon-check-phone.png` });
+    }
+    await page.setViewportSize({ width: 320, height: 800 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+
+    state.accounts = state.accounts.map((account) => ({ ...account, ...read }));
+    state.serverNow += 1000;
+    await page.reload();
+    await today.getByText("Hoje: as 4 contas foram lidas, a última às 09:12.").waitFor();
+    assert.match(await today.innerText(), /Não precisa de fazer nada/);
+  } finally { await browser?.close(); await server.close(); }
+});

@@ -795,6 +795,73 @@ dd {
   margin-top: 8px;
   color: var(--muted);
 }
+.check-failures {
+  margin-top: 32px;
+}
+.check-failures details {
+  margin-top: 12px;
+}
+.check-failures summary {
+  width: fit-content;
+  padding: 10px 0;
+  font-size: 0.8rem;
+  text-decoration: underline;
+}
+.check-failures pre {
+  max-height: 360px;
+  margin: 8px 0 0;
+  padding: 16px;
+  overflow: auto;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+.check-failures > .text-button {
+  margin-top: 16px;
+  padding: 0;
+}
+.day-status {
+  margin-bottom: 20px;
+  font-size: 0.85rem;
+}
+.day-status p {
+  margin: 0;
+}
+.day-status-title svg {
+  margin-right: 8px;
+  vertical-align: -4px;
+}
+.day-status.attention {
+  padding: 15px 20px;
+  background: var(--amber-bg);
+  border-radius: 8px;
+}
+.day-status.attention .day-status-title {
+  color: var(--amber);
+}
+.day-status ul {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.day-status li {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 4px 20px;
+  padding: 10px 0;
+  border-top: 1px solid #e5d3a0;
+}
+.day-status li:last-child {
+  padding-bottom: 0;
+}
+.day-status .day-status-action {
+  font-weight: 600;
+}
+.day-status .day-status-note {
+  margin-top: 10px;
+}
 footer {
   margin-top: 44px;
   padding-top: 22px;
@@ -1039,6 +1106,9 @@ footer > div {
   .history article {
     grid-template-columns: 1fr;
     gap: 10px;
+  }
+  .day-status li {
+    grid-template-columns: 1fr;
   }
   .topbar {
     height: 64px;
