@@ -10,6 +10,13 @@ import { lisbonParts, parseDateRange } from "./dates.js";
 import { CheckError } from "./extraction.js";
 import { readAndroidBalance } from "./balance.js";
 import { readAndroidDiscount } from "./discount.js";
+import {
+  accountNumber, backControl, bounds as boxOf, center, clickable, couponLinks, couponsTab, dialogAction, findDialog,
+  label, layoutNodes, noCoupons, profileButton, signedOut, storeTabs, termsScreen, visible,
+} from "./screens.js";
+import { captureScreen, personalWords } from "./failures.js";
+
+export { layoutNodes };
 
 const execute = promisify(execFile);
 const app = "pt.continente.ContinenteTelemovel";
@@ -17,8 +24,6 @@ const activity = `${app}/.MainActivity`;
 const dedicatedPorts = { "account-1": 5558, "account-2": 5560, "account-3": 5556, "account-4": 5562 };
 const identitiesPath = path.join(dataDir, "android", "account-identities.json");
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const label = (node) => node.text || node["content-desc"] || "";
-const visible = n => !n.hidden && !n["off-screen"];
 const missingTarget = (error) => error.code === "ANDROID_UNAVAILABLE" &&
   /No matching elements/.test(error.cause?.stderr || "");
 
@@ -61,46 +66,25 @@ export async function selectAndroidUser(adb, id) {
   throw new CheckError("TIMEOUT");
 }
 
-export function layoutNodes(tree) {
-  if (!Array.isArray(tree)) throw new CheckError("LAYOUT_CHANGED");
-  const nodes = [];
-  const visit = (items, depth = 0) => {
-    if (!Array.isArray(items) || depth > 100) throw new CheckError("LAYOUT_CHANGED");
-    for (const node of items) {
-      if (!node || typeof node !== "object" || nodes.length >= 20000)
-        throw new CheckError("LAYOUT_CHANGED");
-      nodes.push(node);
-      for (const key of ["content", "children"])
-        if (node[key]) visit(node[key], depth + 1);
-    }
-  };
-  visit(tree);
-  return nodes;
-}
-
-const isVoucherPopup = n => visible(n) && n["resource-id"]?.endsWith("-PopupVouchers_");
-function voucherPopupClose(nodes) {
-  const popups = nodes.filter(isVoucherPopup);
-  if (popups.length !== 1) return null;
-  const controls = layoutNodes(popups).filter(n =>
-    visible(n) && n["content-desc"] === "Fechar" && n.interactions?.includes("CLICKABLE"));
-  return controls.length === 1 ? controls[0] : null;
-}
+const isDateRange = (text) => { try { return !!parseDateRange(text); } catch { return false; } };
 
 export function parseAndroidCoupon(nodes, brand) {
-  const field = (suffix) => {
+  // The observed ID identifies a field. If the app renames it, one visible text with the exact format can replace it.
+  const field = (suffix, matches) => {
     const found = nodes.filter((n) => n["resource-id"]?.endsWith(suffix));
-    if (found.length !== 1) throw new CheckError("LAYOUT_CHANGED");
-    return label(found[0]).trim();
+    if (found.length === 1) return label(found[0]).trim();
+    const texts = found.length ? [] : [...new Set(nodes.filter((n) => visible(n) && matches(n)).map((n) => label(n).trim()))];
+    if (texts.length !== 1) throw new CheckError("LAYOUT_CHANGED");
+    return texts[0];
   };
   try {
-    if (!nodes.some((n) => n["resource-id"]?.endsWith("-CouponDetail_WB") || label(n) === "CouponDetail")) throw Error();
-    const code = field("-VoucherCode").match(/^Código:\s*(\d+)$/u)?.[1];
-    const description = field("-ConditionsContainer").replace(/\s+/g, " ");
-    const imageLabel = field("-Image");
+    if (!nodes.some((n) => /-CouponDetail\w*$/.test(n["resource-id"] || "") || ["CouponDetail", "Detalhe do cupão"].includes(label(n)))) throw Error();
+    const code = field("-VoucherCode", (n) => /^Código:\s*\d+$/u.test(label(n).trim())).match(/^Código:\s*(\d+)$/u)?.[1];
+    const description = field("-ConditionsContainer", (n) => /-(?:Conditions|Condicoes|Descri)\w*$/i.test(n["resource-id"] || "") && label(n).trim()).replace(/\s+/g, " ");
+    const imageLabel = field("-Image", (n) => /^Desconto \d+(?:[.,]\d+)?\s*(?:%|€)? em Cartão na marca /iu.test(label(n)));
     const amount = imageLabel.match(/^Desconto (\d+(?:[.,]\d+)?)\s*(%|€) em Cartão na marca /iu);
     const missingUnit = /^Desconto \d+(?:[.,]\d+)? em Cartão na marca .+$/iu.test(imageLabel);
-    const dates = parseDateRange(field("-Date"));
+    const dates = parseDateRange(field("-Date", (n) => isDateRange(label(n))));
     if (!code || !description || (!amount && !missingUnit) || !brand?.trim()) throw Error();
     const discount = amount ? amount[1].replace(".", ",") + (amount[2] === "%" ? "%" : " €") : null;
     const minimum = description.match(/(?:COMPRA|ABASTECIMENTO) SUPERIOR A (\d+(?:[,.]\d+)?)\s*(€|EUR|L)(?=\s|[.,]|$)/u);
@@ -116,7 +100,9 @@ export function parseAndroidCoupon(nodes, brand) {
   }
 }
 
-function carouselPosition(nodes, expected) {
+function carouselPosition(nodes, expected, opened) {
+  // Without a carousel, the unique coupon codes still prove that every list entry was read.
+  if (!nodes.some((n) => /^splide\d+-slide\d+$/.test(n["resource-id"] || ""))) return opened;
   const slides = nodes.filter((n) => /^splide\d+-slide\d+$/.test(n["resource-id"] || "") && !n.hidden && !n["off-screen"]);
   if (slides.length !== 1) return null;
   const slide = slides[0];
@@ -147,15 +133,18 @@ export function couponBackPoint(node) {
 export function couponNavigationSwipe(nodes, id) {
   const node = nodes.find((n) => n["resource-id"] === id);
   const bounds = (n) => n?.bounds?.match(/^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$/)?.slice(1).map(Number);
-  const content = bounds(nodes.find((n) => n["resource-id"] === "b1-Content"));
+  const content = bounds(nodes.find((n) => n["resource-id"] === "b1-Content") ||
+    nodes.find((n) => /^b\d+-Content$/.test(n["resource-id"] || "") && n.interactions?.includes("SCROLLABLE") && !n.hidden));
   if (!node || !content || content[2] <= content[0]) throw new CheckError("LAYOUT_CHANGED");
   const [left, top, right, bottom] = content;
-  const [safeTop, safeBottom] = couponTapRange(content, bounds(nodes.find((n) => n["resource-id"] === "UseCardLink"))?.[1]);
+  const [safeTop, safeBottom] = couponTapRange(content, bounds(nodes.find((n) => n["resource-id"] === "UseCardLink") ||
+    nodes.find((n) => clickable(n) && label(n) === "Usar Cartão"))?.[1]);
   const center = (n) => n?.center?.match(/^\[(-?\d+),(-?\d+)\]$/)?.slice(1).map(Number) || [];
   const [x, y] = center(node);
-  const visible = (n) => !n.hidden && !n["off-screen"];
-  const storeTab = id.endsWith("-SelectInsigniaLink2");
-  const row = nodes.find((n) => n["resource-id"] === "InsigniaList");
+  const tabs = storeTabs(nodes);
+  const storeTab = tabs.includes(node);
+  const details = couponLinks(nodes);
+  const row = nodes.find((n) => /InsigniaList$/.test(n["resource-id"] || ""));
   const rowBounds = bounds(row);
   const rowY = center(row)[1];
   // Reveal the store row vertically before swiping within its horizontal viewport.
@@ -168,7 +157,6 @@ export function couponNavigationSwipe(nodes, id) {
       return visible(n) && nx > start + inset && nx < end - inset && ny > safeTop && ny < safeBottom;
     };
     if (reachable(node)) return null;
-    const tabs = nodes.filter((n) => n["resource-id"]?.endsWith("-SelectInsigniaLink2"));
     const firstVisible = tabs.findIndex(reachable);
     if (firstVisible < 0) throw new CheckError("LAYOUT_CHANGED");
     const towardsLeft = x <= start + inset || tabs.indexOf(node) < firstVisible;
@@ -176,13 +164,16 @@ export function couponNavigationSwipe(nodes, id) {
       start + (end - start) * (towardsLeft ? .8 : .2), rowY].map(Math.round);
   }
   if (!storeTab && visible(node) && y > safeTop && y < safeBottom) return null;
-  const links = nodes.filter((n) => /-(seeDetail2?|SelectInsigniaLink2)$/.test(n["resource-id"] || ""));
+  const links = nodes.filter((n) => tabs.includes(n) || details.includes(n));
   const firstVisible = links.findIndex((n) => n.bounds && visible(n));
   const up = storeTab || y <= safeTop || (firstVisible >= 0 && links.indexOf(node) < firstVisible);
   const swipeX = left + (right - left) * .7;
   return [swipeX, top + (bottom - top) * (up ? .35 : .65),
     swipeX, top + (bottom - top) * (up ? .65 : .35)].map(Math.round);
 }
+
+const sameControl = (node) => (candidate) => node["resource-id"] ? candidate["resource-id"] === node["resource-id"]
+  : !candidate["resource-id"] && clickable(candidate) && label(candidate) === label(node);
 
 async function navigate(device, nodes, node, predicate) {
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -192,8 +183,7 @@ async function navigate(device, nodes, node, predicate) {
     }
     catch (error) {
       if ((error.code !== "LAYOUT_CHANGED" && !missingTarget(error)) || attempt === 2) throw error;
-      const id = node["resource-id"];
-      const target = (candidate) => candidate["resource-id"] === id;
+      const target = sameControl(node);
       if (error.code === "LAYOUT_CHANGED" && await device.dismissChristmasPromotion?.())
         nodes = await device.waitFor(ns => predicate(ns) || ns.some(target), { timeout: 15000 });
       else nodes = await device.read();
@@ -206,10 +196,19 @@ async function navigate(device, nodes, node, predicate) {
 
 const normalizeBrandLabel = value => value.toLowerCase().replace(/[\p{P}\s]+/gu, " ").trim();
 
+// Uses the app's own Back button, or the Back key when that button is missing.
+async function goBack(device, nodes, predicate) {
+  const back = backControl(nodes);
+  if (back) return navigate(device, nodes, back, predicate);
+  if (!device.back) throw new CheckError("LAYOUT_CHANGED");
+  await device.back();
+  return device.waitFor(predicate, { timeout: 15000 });
+}
+
 export async function collectAndroidCoupons(device, onProgress = () => {}) {
-  let nodes = await device.waitFor((ns) => ns.some((n) => /-CouponsLink$/.test(n["resource-id"] || "")));
-  nodes = await navigate(device, nodes, nodes.find((n) => /-CouponsLink$/.test(n["resource-id"] || "")), (ns) => ns.some((n) => /-SelectInsigniaLink2$/.test(n["resource-id"] || "")));
-  const brands = nodes.filter((n) => /-SelectInsigniaLink2$/.test(n["resource-id"] || "")).map(label);
+  let nodes = await device.waitFor((ns) => !!couponsTab(ns));
+  nodes = await navigate(device, nodes, couponsTab(nodes), (ns) => storeTabs(ns).length > 0);
+  const brands = storeTabs(nodes).map(label);
   const brandKeys = new Set(brands.map(normalizeBrandLabel));
   if (!brands.length || brands.length > 30 || brandKeys.size !== brands.length || brandKeys.has(""))
     throw new CheckError("LAYOUT_CHANGED");
@@ -217,29 +216,42 @@ export async function collectAndroidCoupons(device, onProgress = () => {}) {
   for (const brand of brands) {
     onProgress({ stage: "coupons", brand });
     const brandKey = normalizeBrandLabel(brand);
-    const tab = nodes.find((n) => /-SelectInsigniaLink2$/.test(n["resource-id"] || "") && label(n) === brand);
+    const tab = storeTabs(nodes).find((n) => label(n) === brand);
     if (!tab) throw new CheckError("LAYOUT_CHANGED");
-    nodes = await navigate(device, nodes, tab, (ns) => ns.some((n) => /-seeDetail2?$/.test(n["resource-id"] || "")) && ns.some((n) => {
-      const description = normalizeBrandLabel(label(n));
-      return description.startsWith("desconto ") && description.includes(`na marca ${brandKey}`);
-    }));
-    const expected = new Set(nodes.filter((n) => /-seeDetail2?$/.test(n["resource-id"] || "")).map((n) => n["resource-id"])).size;
+    let emptySince;
+    nodes = await navigate(device, nodes, tab, (ns) => {
+      const links = couponLinks(ns);
+      // An empty list can appear while the coupons load. It never replaces the saved coupons.
+      if (!links.length && noCoupons(ns)) {
+        emptySince ??= Date.now();
+        if (Date.now() - emptySince >= 10000) throw new CheckError("UNVERIFIED_EMPTY_STATE");
+      } else emptySince = undefined;
+      return links.length > 0 && ns.some((n) => {
+        const description = normalizeBrandLabel(label(n));
+        return description.startsWith("desconto ") && description.includes(`na marca ${brandKey}`);
+      });
+    });
+    const expected = new Set(couponLinks(nodes).map((n) => n["resource-id"])).size;
     if (!expected || expected > 100) throw new CheckError("UNVERIFIED_EMPTY_STATE");
     const positions = new Set();
     onProgress({ stage: "coupons", brand, read: 0, total: expected });
     for (let index = 0; index < expected; index++) {
-      const links = nodes.filter((n) => /-seeDetail2?$/.test(n["resource-id"] || ""));
+      const links = couponLinks(nodes);
       if (links.length !== expected) throw new CheckError("LAYOUT_CHANGED");
-      let coupon, position;
+      let coupon, position, missingBackSince;
       nodes = await navigate(device, nodes, links[index], (ns) => {
         try {
-          position = carouselPosition(ns, expected);
+          position = carouselPosition(ns, expected, index + 1);
           if (!position || position > expected) return false;
-          if (!ns.some((n) => n["resource-id"]?.endsWith("-Back") && label(n) === "Voltar página anterior" && !n.hidden && !n["off-screen"])) return false;
+          if (!backControl(ns)) {
+            // The Back key replaces a missing button only after the screen had time to finish.
+            missingBackSince ??= Date.now();
+            if (!device.back || Date.now() - missingBackSince < 8000) return false;
+          }
           const insignia = ns.find((n) => n["resource-id"]?.endsWith("-InsigniaImage"));
-          if (!insignia || !normalizeBrandLabel(label(insignia)).startsWith(brandKey)) return false;
           coupon = parseAndroidCoupon(ns, brand);
-          return true;
+          const store = insignia ? label(insignia) : ns.map(label).find((text) => /^Desconto .* em Cartão na marca /iu.test(text))?.replace(/^.* na marca /iu, "");
+          return !!store && normalizeBrandLabel(store).startsWith(brandKey);
         } catch { return false; }
       });
       if (!coupon.discount) {
@@ -249,7 +261,8 @@ export async function collectAndroidCoupons(device, onProgress = () => {}) {
       positions.add(position);
       coupons.push(coupon);
       onProgress({ stage: "coupons", brand, read: index + 1, total: expected });
-      nodes = await navigate(device, nodes, nodes.find((n) => n["resource-id"]?.endsWith("-Back") && label(n) === "Voltar página anterior" && !n.hidden && !n["off-screen"]), (ns) => ns.some((n) => n["resource-id"] === "InsigniaList" || label(n) === "CouponsList") && ns.filter((n) => /-seeDetail2?$/.test(n["resource-id"] || "")).length === expected);
+      nodes = await goBack(device, nodes, (ns) => (storeTabs(ns).length > 0 || ns.some((n) => n["resource-id"] === "InsigniaList" || label(n) === "CouponsList")) &&
+        couponLinks(ns).length === expected);
     }
     if (positions.size !== expected) throw new CheckError("DUPLICATE_COUPONS");
   }
@@ -258,9 +271,44 @@ export async function collectAndroidCoupons(device, onProgress = () => {}) {
   return coupons;
 }
 
-export async function waitForAndroid(device, predicate, { timeout = 45000, manualLogin = false } = {}) {
+const layoutError = (code, detail) => Object.assign(new CheckError(code), { detail });
+
+// Handles at most one popup per screen read. Limits keep a popup that never closes from becoming a loop.
+function popupCloser(device, onlyKnown) {
+  const firstSeen = new Map(), closed = new Map();
+  let total = 0, backs = 0;
+  return async (nodes) => {
+    const dialog = findDialog(nodes, { onlyKnown });
+    if (!dialog) return false;
+    const action = dialogAction(dialog);
+    if (action.kind === "tap") {
+      const count = (closed.get(dialog.key) || 0) + 1;
+      if (count > 2 || ++total > 4) throw layoutError("LAYOUT_CHANGED", "a popup stayed open after it was closed");
+      closed.set(dialog.key, count);
+      try { await device.tap(action.node, nodes); }
+      catch (error) { if (!missingTarget(error)) throw error; }
+    } else {
+      // Let the dialog finish drawing. Its close button can appear after its text.
+      if (!firstSeen.has(dialog.key)) firstSeen.set(dialog.key, Date.now());
+      if (Date.now() - firstSeen.get(dialog.key) < 3000) {
+        await pause(500);
+        return true;
+      }
+      if (action.kind === "loading") return false;
+      if (action.kind === "stop") throw layoutError(action.code, action.reason);
+      if (!device.back || ++backs > 1) throw layoutError("LAYOUT_CHANGED", "a popup has no safe close control");
+      await device.back();
+    }
+    device.onPopup?.({ popup: dialog.key, action: action.reason });
+    await pause(500);
+    return true;
+  };
+}
+
+export async function waitForAndroid(device, predicate, { timeout = 45000, manualLogin = false, keepPopups = false } = {}) {
   let until = Date.now() + timeout;
-  let readError, updateDeadline, networkRetries = 0, ratingDismissals = 0, voucherDismissals = 0;
+  let readError, updateDeadline, networkRetries = 0, signedOutSince;
+  const closePopup = popupCloser(device, manualLogin || keepPopups);
   while (Date.now() < until) {
     let nodes;
     try {
@@ -280,21 +328,6 @@ export async function waitForAndroid(device, predicate, { timeout = 45000, manua
       await pause(500);
       continue;
     }
-    // The rating popup leaves the covered home controls in the accessibility tree.
-    if (nodes.some((n) => label(n) === "AJUDE-NOS A MELHORAR" && !n.hidden && !n["off-screen"])) {
-      const close = nodes.filter((n) => n["content-desc"] === "fechar avaliação" &&
-        n.interactions?.includes("CLICKABLE") && !n.hidden && !n["off-screen"]);
-      if (close.length !== 1 || ratingDismissals++ >= 2) throw new CheckError("LAYOUT_CHANGED");
-      try { await device.tap(close[0], nodes); }
-      catch (error) { if (!missingTarget(error)) throw error; }
-      continue;
-    }
-    if (nodes.some(isVoucherPopup)) {
-      const close = voucherPopupClose(nodes);
-      if (!close || voucherDismissals++ >= 2) throw new CheckError("LAYOUT_CHANGED");
-      await device.tap(close, nodes);
-      continue;
-    }
     const offlinePage = nodes.some((n) => label(n) === "Sem ligação à internet") ||
       (nodes.some((n) => label(n) === "Ocorreu um erro!") && nodes.some((n) => label(n).startsWith("Mesmo sem ligação")));
     if (offlinePage || nodes.some((n) => /Code:\s*\((?:CECE001|OEAE001)\)/i.test(label(n)) && /connection has timed out|Não estamos a conseguir estabelecer ligação/i.test(label(n)))) {
@@ -305,9 +338,15 @@ export async function waitForAndroid(device, predicate, { timeout = 45000, manua
       catch (error) { if (!missingTarget(error)) throw error; }
       continue;
     }
+    // A popup leaves the covered controls in the accessibility tree, so it goes before the readiness check.
+    if (await closePopup(nodes)) continue;
     if (predicate(nodes)) return nodes;
-    if (!manualLogin && nodes.some((n) => /^(Iniciar sessão|Entrar|Número de telemóvel|Código SMS)$/iu.test(label(n))))
-      throw new CheckError("AUTH_REQUIRED");
+    if (!manualLogin && (signedOut(nodes) || termsScreen(nodes))) {
+      // A valid session can pass through the login page while the app opens.
+      signedOutSince ??= Date.now();
+      if (Date.now() - signedOutSince >= 3000)
+        throw new CheckError(termsScreen(nodes) ? "APP_DECISION_REQUIRED" : "AUTH_REQUIRED");
+    } else signedOutSince = undefined;
     await pause(500);
   }
   throw readError || new CheckError("LAYOUT_CHANGED");
@@ -315,26 +354,22 @@ export async function waitForAndroid(device, predicate, { timeout = 45000, manua
 
 const appInFront = ns => ns.some(n => n["resource-id"]?.startsWith(`${app}:id/`));
 const calendarScreen = ns => ns.some(n => visible(n) && n["resource-id"] === "ChristmasCalendar");
-const home = ns => ns.some(n => visible(n) && n["resource-id"]?.endsWith("-CouponsLink"));
+const home = ns => !!couponsTab(ns);
 const adventHome = ns => home(ns) && !calendarScreen(ns);
-const accountAvatar = n => visible(n) && n["resource-id"] === "UserAvatar_Homepage";
 const bannerContainer = n => visible(n) && n["resource-id"]?.endsWith("-XmasContent");
 const adventBanner = n => bannerContainer(n) &&
   n.children?.some(child => visible(child) && child.interactions?.includes("CLICKABLE") &&
     /^Natal Cartão Contin?ente - Descobrir o prémio$/u.test(label(child)));
 
 export function androidAccountFingerprint(nodes) {
-  const sections = nodes.filter(n => visible(n) && n["resource-id"] === "Client_AccountNumber");
-  if (sections.length !== 1) return null;
-  const numbers = layoutNodes(sections[0].children ?? []).filter(n => visible(n) && /^\d{13}$/.test(label(n)));
-  if (numbers.length !== 1) return null;
-  return createHash("sha256").update(label(numbers[0])).digest("hex");
+  const number = accountNumber(nodes);
+  return number && createHash("sha256").update(number).digest("hex");
 }
 
 // The app can open on the calendar at launch, and it can ignore Back while the calendar loads.
 async function leaveCalendar(device, nodes, left) {
   for (const step of ["in-app back", "back key", "restart", "in-app back", "back key"]) {
-    const back = nodes.find(n => visible(n) && n["resource-id"]?.endsWith("-Back") && label(n) === "Voltar página anterior");
+    const back = backControl(nodes);
     if (step === "restart") await device.restartApp();
     else if (step === "in-app back" && back) {
       try { await device.tap(back, nodes); }
@@ -353,7 +388,7 @@ async function leaveCalendar(device, nodes, left) {
   throw new CheckError("LAYOUT_CHANGED");
 }
 
-const homeOrCalendar = ns => ns.some(accountAvatar) || calendarScreen(ns);
+const homeOrCalendar = ns => !!profileButton(ns) || calendarScreen(ns);
 
 export async function readAndroidAccountFingerprint(device) {
   let nodes;
@@ -364,12 +399,10 @@ export async function readAndroidAccountFingerprint(device) {
     await device.restartApp();
     nodes = await device.waitFor(homeOrCalendar, { timeout: 90000 });
   }
-  if (calendarScreen(nodes)) nodes = await leaveCalendar(device, nodes, ns => ns.some(accountAvatar) && !calendarScreen(ns));
-  const profile = await navigate(device, nodes, nodes.find(accountAvatar), ns => !!androidAccountFingerprint(ns));
+  if (calendarScreen(nodes)) nodes = await leaveCalendar(device, nodes, ns => !!profileButton(ns) && !calendarScreen(ns));
+  const profile = await navigate(device, nodes, profileButton(nodes), ns => !!androidAccountFingerprint(ns));
   const fingerprint = androidAccountFingerprint(profile);
-  const back = profile.find(n => visible(n) && n["resource-id"]?.endsWith("-Back") && label(n) === "Voltar página anterior");
-  if (!back) throw new CheckError("LAYOUT_CHANGED");
-  await navigate(device, profile, back, ns => ns.some(accountAvatar) || calendarScreen(ns));
+  await goBack(device, profile, homeOrCalendar);
   return fingerprint;
 }
 
@@ -509,7 +542,74 @@ export async function readWithAdventCalendar(device, readAccount, { onReward = (
   }
 }
 
-export async function openAndroid(accountId, { headed = false, sharedUsers } = {}) {
+/** The controls for one signed-in app. `adb`, `android` and `readLayout` reach the device. */
+export function androidDevice({ adb, android, readLayout, capture, activeUser, serial, dismissChristmasPromotion }) {
+  const userArgs = ["--user", activeUser.id];
+  const names = new Set();
+  let lastTree;
+  const tapPoint = (point) => adb(["shell", "input", "touchscreen", "tap", ...point.map(String)]);
+  const device = {
+    source: "android", capture, dismissChristmasPromotion,
+    async restartApp() {
+      await activeUser.assertCurrent();
+      await adb(["shell", "am", "force-stop", ...userArgs, app]);
+      await activeUser.assertCurrent();
+      await adb(["shell", "am", "start", ...userArgs, "-n", activity]);
+    },
+    async back() {
+      await activeUser.assertCurrent();
+      await adb(["shell", "input", "keyevent", "KEYCODE_BACK"]);
+    },
+    async read() {
+      await activeUser.assertCurrent();
+      const tree = await readLayout();
+      await activeUser.assertCurrent();
+      const nodes = layoutNodes(tree);
+      lastTree = tree;
+      for (const name of personalWords(nodes)) names.add(name);
+      return nodes;
+    },
+    onPopup: (event) => console.log(JSON.stringify({ event: "popup_closed", user: activeUser.id, ...event })),
+    /** The last screen the reader saw, without personal data. */
+    lastScreen: () => lastTree && captureScreen(lastTree, names),
+    appVersion: async () => (await adb(["shell", "dumpsys", "package", app])).match(/versionName=(\S+)/)?.[1] || null,
+    waitFor: (predicate, options) => waitForAndroid(device, predicate, options),
+    async tap(node, nodes) {
+      await activeUser.assertCurrent();
+      // Close buttons often have no ID, so the closer's own choice is tapped by its position.
+      const dialog = node && nodes && findDialog(nodes);
+      if (dialog && dialogAction(dialog).node === node) return tapPoint(center(node));
+      if (node && !node["resource-id"] && clickable(node) && visible(node) && boxOf(node)) return tapPoint(center(node));
+      if (!node || !/^[\w:/-]+$/.test(node["resource-id"] || "")) throw new CheckError("LAYOUT_CHANGED");
+      const id = node["resource-id"];
+      const isListLink = (candidates) => [...storeTabs(candidates), ...couponLinks(candidates)].some((n) => n["resource-id"] === id);
+      const listLink = isListLink(nodes || [node]);
+      for (let attempt = 0; listLink || node.hidden || node["off-screen"]; attempt++) {
+        if (attempt >= 20 || !listLink) throw new CheckError("LAYOUT_CHANGED");
+        nodes ||= await device.read();
+        let swipe;
+        try { swipe = couponNavigationSwipe(nodes, id); }
+        catch (error) {
+          if (error.code !== "LAYOUT_CHANGED") throw error;
+          // List entries can appear before their container has finished laying out.
+          nodes = await device.read();
+          swipe = couponNavigationSwipe(nodes, id);
+        }
+        if (!swipe) break;
+        await activeUser.assertCurrent();
+        await adb(["shell", "input", "touchscreen", "swipe", ...swipe.map(String), "1000"]);
+        nodes = undefined;
+      }
+      await activeUser.assertCurrent();
+      const point = couponBackPoint(nodes?.find((n) => n["resource-id"] === id));
+      if (point) return tapPoint(point);
+      await android(["input", `--device=${serial}`, "tap", "--wait=10000", `id=/^${id.replaceAll("/", "\\/")}$/`]);
+    },
+  };
+  return device;
+}
+
+export async function openAndroid(accountId, { headed = false, sharedUsers, onFailure } = {}) {
   const { port, serial, avd, profile, user } = androidTarget(accountId, sharedUsers);
   const identities = user && await readAndroidIdentities();
   const expected = identities?.[accountId];
@@ -585,80 +685,29 @@ export async function openAndroid(accountId, { headed = false, sharedUsers } = {
     await adb(["shell", "input", "keyevent", "KEYCODE_WAKEUP"]);
     await adb(["shell", "svc", "power", "stayon", "true"]);
     const activeUser = await selectAndroidUser(adb, user ?? "0");
-    const userArgs = ["--user", activeUser.id];
-    if (!(await adb(["shell", "pm", "list", "packages", ...userArgs, app])).split(/\r?\n/).includes(`package:${app}`))
+    if (!(await adb(["shell", "pm", "list", "packages", "--user", activeUser.id, app])).split(/\r?\n/).includes(`package:${app}`))
       throw new CheckError("ANDROID_SETUP_REQUIRED");
-    const restartApp = async () => {
+    const capture = async () => {
       await activeUser.assertCurrent();
-      await adb(["shell", "am", "force-stop", ...userArgs, app]);
+      const { stdout } = await execute(adbPath, ["-s", serial, "exec-out", "screencap", "-p"], { env, encoding: "buffer", timeout: 10000, maxBuffer: 8 * 1024 * 1024 });
       await activeUser.assertCurrent();
-      await adb(["shell", "am", "start", ...userArgs, "-n", activity]);
+      return stdout;
     };
-    await restartApp();
-    device = {
-      source: "android", close, restartApp,
-      async back() {
-        await activeUser.assertCurrent();
-        await adb(["shell", "input", "keyevent", "KEYCODE_BACK"]);
-      },
-      async read() {
-        await activeUser.assertCurrent();
+    device = androidDevice({
+      adb, android, activeUser, serial, capture,
+      async readLayout() {
         const filename = path.join(temporary, `${++sequence}.json`);
         await android(["layout", "--no-idle", "--full", `--device=${serial}`, `--output=${filename}`]);
-        await activeUser.assertCurrent();
         const raw = await readFile(filename, "utf8");
         if (raw.length > 10 * 1024 * 1024) throw new CheckError("LAYOUT_CHANGED");
-        return layoutNodes(JSON.parse(raw));
-      },
-      waitFor: (predicate, options) => waitForAndroid(device, predicate, options),
-      async tap(node, nodes) {
-        await activeUser.assertCurrent();
-        if (node?.["content-desc"] === "fechar avaliação" && node.interactions?.includes("CLICKABLE") && !node.hidden && !node["off-screen"])
-          return android(["input", `--device=${serial}`, "tap", "--wait=10000", "desc=/^fechar avaliação$/,clickable=true"]);
-        if (node?.["content-desc"] === "Fechar" && nodes && voucherPopupClose(nodes) === node) {
-          const bounds = node.bounds?.match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/)?.slice(1).map(Number);
-          if (!bounds || !bounds.every(Number.isSafeInteger) || bounds[2] - bounds[0] < 2 || bounds[3] - bounds[1] < 2)
-            throw new CheckError("LAYOUT_CHANGED");
-          const [left, top, right, bottom] = bounds;
-          const point = [left + Math.floor((right - left) / 2), top + Math.floor((bottom - top) / 2)];
-          return adb(["shell", "input", "touchscreen", "tap", ...point.map(String)]);
-        }
-        if (!node || !/^[\w:/-]+$/.test(node["resource-id"] || "")) throw new CheckError("LAYOUT_CHANGED");
-        const id = node["resource-id"];
-        const listLink = /-(seeDetail2?|SelectInsigniaLink2)$/.test(id);
-        for (let attempt = 0; listLink || node.hidden || node["off-screen"]; attempt++) {
-          if (attempt >= 20 || !/-(seeDetail2?|SelectInsigniaLink2)$/.test(id)) throw new CheckError("LAYOUT_CHANGED");
-          nodes ||= await device.read();
-          let swipe;
-          try { swipe = couponNavigationSwipe(nodes, id); }
-          catch (error) {
-            if (error.code !== "LAYOUT_CHANGED") throw error;
-            // List entries can appear before their container has finished laying out.
-            nodes = await device.read();
-            swipe = couponNavigationSwipe(nodes, id);
-          }
-          if (!swipe) break;
-          await activeUser.assertCurrent();
-          await adb(["shell", "input", "touchscreen", "swipe", ...swipe.map(String), "1000"]);
-          nodes = undefined;
-        }
-        await activeUser.assertCurrent();
-        const point = couponBackPoint(nodes?.find((n) => n["resource-id"] === id));
-        if (point) return adb(["shell", "input", "touchscreen", "tap", ...point.map(String)]);
-        await android(["input", `--device=${serial}`, "tap", "--wait=10000", `id=/^${node["resource-id"].replaceAll("/", "\\/")}$/`]);
-      },
-      async capture() {
-        await activeUser.assertCurrent();
-        const { stdout } = await execute(adbPath, ["-s", serial, "exec-out", "screencap", "-p"], { env, encoding: "buffer", timeout: 10000, maxBuffer: 8 * 1024 * 1024 });
-        await activeUser.assertCurrent();
-        return stdout;
+        return JSON.parse(raw);
       },
       async dismissChristmasPromotion() {
         // The navigation stalled. Look for the campaign's visible close button.
         const filename = path.join(temporary, `${++sequence}.png`);
         let point;
         try {
-          await writeFile(filename, await device.capture(), { mode: 0o600 });
+          await writeFile(filename, await capture(), { mode: 0o600 });
           const { stdout } = await execute("/usr/bin/swift", [path.join(root, "src/find-promotion-close.swift"), filename], { timeout: 10000, maxBuffer: 1024 });
           point = JSON.parse(stdout);
         } catch { return false; }
@@ -667,7 +716,9 @@ export async function openAndroid(accountId, { headed = false, sharedUsers } = {
         await adb(["shell", "input", "touchscreen", "tap", ...point.map(String)]);
         return true;
       },
-    };
+    });
+    device.close = close;
+    await device.restartApp();
     if (user) {
       device.verifyAccount = async () => {
         const fingerprint = await readAndroidAccountFingerprint(device);
@@ -680,54 +731,66 @@ export async function openAndroid(accountId, { headed = false, sharedUsers } = {
     return device;
   } catch (error) {
     const failure = error instanceof CheckError ? error : new CheckError("ANDROID_UNAVAILABLE");
-    if (device && !headed && failure.code === "LAYOUT_CHANGED")
-      await recordAndroidError(accountId, device, failure, "error", "opening");
+    if (device && !headed) await recordAndroidError(accountId, device, failure, "error", { stage: "opening" }, onFailure);
+    else onFailure?.({ code: failure.code, detail: null, stage: "opening", step: null, appVersion: null, screen: null });
     await close();
     throw failure;
   }
 }
 
-async function recordAndroidError(accountId, device, error, suffix, stage) {
+async function recordAndroidError(accountId, device, error, suffix, step, onFailure) {
+  // The text history has no personal data. The screenshot does, so only the last one stays in the private folder.
+  onFailure?.({
+    code: error.code ?? error.name, detail: error.detail ?? null, stage: step.stage,
+    step: [step.brand, step.total && `${step.read}/${step.total}`].filter(Boolean).join(" ") || null,
+    appVersion: await device.appVersion?.().catch(() => null) ?? null,
+    screen: device.lastScreen?.() ?? null,
+  });
   const filename = path.join(dataDir, "android", `${accountId}-last-${suffix}`);
   await writeFile(`${filename}.json`, JSON.stringify({
     at: new Date().toISOString(),
     code: error.code ?? error.name,
-    stage,
+    stage: step.stage,
     stack: error.stack,
-    detail: error.cause?.stderr ?? error.stderr,
+    detail: error.cause?.stderr ?? error.stderr ?? error.detail,
   }), { mode: 0o600 }).catch(() => {});
   try {
     await writeFile(`${filename}.png`, await device.capture(), { mode: 0o600 });
   } catch {}
 }
 
-export async function checkAndroid(accountId, onBalance = () => {}, onProgress = () => {}) {
-  const device = await openAndroid(accountId).catch((error) => {
+export async function checkAndroid(accountId, onBalance = () => {}, onProgress = () => {}, {
+  onFailure, open = openAndroid, readBalance = readAndroidBalance,
+} = {}) {
+  let step = { stage: "opening" };
+  const progress = (update) => { step = update; onProgress(update); };
+  const device = await open(accountId, { onFailure }).catch((error) => {
     onBalance(null);
     throw error;
   });
   let reportedBalance = false;
   const readAccount = async reader => {
-    onProgress({ stage: "balance" });
+    progress({ stage: "balance" });
     let balance = null;
-    try { balance = await readAndroidBalance(reader); }
+    try { balance = await readBalance(reader); }
     catch (error) {
       if (error.code === "ADVENT_CALENDAR") throw error;
-      await recordAndroidError(accountId, device, error, "balance-error", "balance");
+      await recordAndroidError(accountId, device, error, "balance-error", step, onFailure);
     }
     reportedBalance = true;
     onBalance(balance);
-    onProgress({ stage: "coupons" });
-    return collectAndroidCoupons(reader, onProgress);
+    progress({ stage: "coupons" });
+    return collectAndroidCoupons(reader, progress);
   };
   try {
+    step = { stage: "advent" };
     return await readWithAdventCalendar(device, readAccount, {
       onReward: reward => console.log(JSON.stringify({ event: "advent_reward", account: accountId, reward })),
       onUnconfirmed: () => console.log(JSON.stringify({ event: "advent_reward_unconfirmed", account: accountId })),
     });
   } catch (error) {
     if (!reportedBalance) onBalance(null);
-    await recordAndroidError(accountId, device, error, "error", reportedBalance ? "coupons" : "advent");
+    await recordAndroidError(accountId, device, error, "error", step, onFailure);
     throw error;
   }
   finally { await device.close(); }
@@ -738,7 +801,7 @@ export async function authenticateAndroid(accountId, onReady = () => {}) {
   try {
     onReady();
     const ready = device.verifyAccount
-      ? ns => (ns.some(accountAvatar) || calendarScreen(ns)) &&
+      ? ns => homeOrCalendar(ns) &&
           ns.some(n => visible(n) && /-(CouponsLink|coupons_label)$/.test(n["resource-id"] ?? "") && label(n) === "Cupões")
       : ns => ns.some(n => /-CouponsLink$/.test(n["resource-id"] || ""));
     await device.waitFor(ready, { timeout: 15 * 60 * 1000, manualLogin: true });

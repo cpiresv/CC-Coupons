@@ -4,9 +4,10 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { dataDir, root, prepareData } from "./config.js";
 import { CheckError } from "./extraction.js";
+import { bounds as boxOf, couponsTab, label, profileButton, visible } from "./screens.js";
 
 const execute = promisify(execFile);
-const visible = (node) => !node.hidden && !node["off-screen"];
+const lifetimeSavings = (node) => visible(node) && label(node).startsWith("Já ganhou");
 
 export function parseBalance(amount) {
   const match = typeof amount === "string" && amount.trim().match(/^(\d+|\d{1,3}(?:[.\s]\d{3})+),(\d{2})\s*€$/u);
@@ -18,7 +19,8 @@ export function parseBalance(amount) {
 
 function homeScreen(nodes) {
   const namedScreen = nodes.find((n) => n.text === "HomePage" && visible(n));
-  if (namedScreen || !nodes.some((n) => n["resource-id"] === "TooltipBalance" && visible(n))) return namedScreen;
+  const signs = [nodes.some((n) => n["resource-id"] === "TooltipBalance" && visible(n)), couponsTab(nodes), profileButton(nodes)];
+  if (namedScreen || !signs.some(Boolean)) return namedScreen;
   return nodes.find((n) => n.class === "android.webkit.WebView" && visible(n));
 }
 
@@ -33,20 +35,40 @@ export function balanceBounds(nodes) {
   return [...region, screen[2], screen[3]];
 }
 
-export async function readAndroidBalance(device) {
-  let bounds;
-  const waitForBalance = (timeout = 90000) => device.waitFor((nodes) => {
-    if (!nodes.some((n) => n["resource-id"] === "BottomLeft" && visible(n) &&
-        (n.text || n["content-desc"])?.startsWith("Já ganhou"))) return false;
-    try {
-      bounds = balanceBounds(nodes);
-      return true;
-    } catch (error) {
+// If the balance container has another name, the one amount beside the lifetime savings marks the region.
+// The image must then show that same amount.
+function balanceBesideSavings(nodes) {
+  const savings = nodes.filter(lifetimeSavings).map(boxOf).filter(Boolean);
+  const screen = boxOf(homeScreen(nodes));
+  if (!screen || !savings.length) return null;
+  const [, top, , bottom] = savings[0];
+  const amounts = nodes.filter((n) => {
+    const box = visible(n) && /^[\d.\s]+,\d{2}\s*€$/u.test(label(n).trim()) && boxOf(n);
+    return box && Math.abs((box[1] + box[3]) / 2 - (top + bottom) / 2) < screen[3] * .08;
+  });
+  if (new Set(amounts.map((n) => `${label(n)}${n.bounds}`)).size !== 1) return null;
+  const [left, y1, right, y2] = boxOf(amounts[0]);
+  return { bounds: [Math.max(0, left - 15), Math.max(0, y1 - 15), Math.min(screen[2], right + 15), Math.min(screen[3], y2 + 15), screen[2], screen[3]],
+    cents: parseBalance(label(amounts[0])) };
+}
+
+/** Waits for the home screen and returns where the balance is. */
+export async function balanceView(device, timeout = 90000) {
+  let view;
+  await device.waitFor((nodes) => {
+    if (!nodes.some(lifetimeSavings)) return false;
+    try { view = { bounds: balanceBounds(nodes) }; }
+    catch (error) {
       if (error.code !== "BALANCE_UNCONFIRMED") throw error;
-      return false;
+      view = nodes.some((n) => n["resource-id"] === "Right") ? null : balanceBesideSavings(nodes);
     }
+    return !!view;
   }, { timeout });
-  await waitForBalance();
+  return view;
+}
+
+export async function readAndroidBalance(device) {
+  let view = await balanceView(device);
   prepareData();
   const directory = await mkdtemp(path.join(dataDir, ".balance-"));
   try {
@@ -56,13 +78,15 @@ export async function readAndroidBalance(device) {
       const checkedAt = new Date().toISOString();
       try {
         await writeFile(screenshot, await device.capture(), { mode: 0o600 });
-        const { stdout } = await execute("/usr/bin/swift", [path.join(root, "src/read-balance.swift"), screenshot, ...bounds.map(String)], { timeout: 45000, maxBuffer: 4096 });
-        return { cents: parseBalance(JSON.parse(stdout).amount), checkedAt };
+        const { stdout } = await execute("/usr/bin/swift", [path.join(root, "src/read-balance.swift"), screenshot, ...view.bounds.map(String)], { timeout: 45000, maxBuffer: 4096 });
+        const cents = parseBalance(JSON.parse(stdout).amount);
+        if (view.cents !== undefined && view.cents !== cents) throw new CheckError("BALANCE_UNCONFIRMED");
+        return { cents, checkedAt };
       } catch (error) {
         if (Date.now() >= until || error.killed) throw error;
         // The screen capture can fail while the balance is still loading.
         await new Promise(resolve => setTimeout(resolve, 2000));
-        await waitForBalance(Math.max(1, until - Date.now()));
+        view = await balanceView(device, Math.max(1, until - Date.now()));
       }
     }
   } finally { await rm(directory, { recursive: true, force: true }); }

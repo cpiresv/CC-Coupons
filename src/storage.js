@@ -4,6 +4,7 @@ import { chmodSync } from "node:fs";
 import path from "node:path";
 import { accounts, dataDir, prepareData } from "./config.js";
 import { couponStatus, expiring } from "./dates.js";
+import { listFailures } from "./failures.js";
 
 const euros = new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" });
 const signedEuros = new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR", signDisplay: "always" });
@@ -20,6 +21,7 @@ export function openStore(filename = path.join(dataDir, "coupons.sqlite")) {
     CREATE TABLE IF NOT EXISTS card_sessions (account_id TEXT PRIMARY KEY REFERENCES accounts(id), expires_at INTEGER NOT NULL, image BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS account_balances (account_id TEXT PRIMARY KEY REFERENCES accounts(id), cents INTEGER CHECK(cents>=0), checked_at TEXT, error INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS balance_changes (id INTEGER PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id), previous_cents INTEGER NOT NULL CHECK(previous_cents>=0), cents INTEGER NOT NULL CHECK(cents>=0 AND cents<>previous_cents), checked_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS check_failures (id INTEGER PRIMARY KEY AUTOINCREMENT, account_id TEXT NOT NULL REFERENCES accounts(id), at TEXT NOT NULL, code TEXT NOT NULL, detail TEXT, stage TEXT NOT NULL, step TEXT, app_version TEXT, recovered INTEGER NOT NULL DEFAULT 0, screen TEXT);
     CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
   if (!db.prepare("PRAGMA table_info(outbox)").all().some((column) => column.name === "payload"))
     db.exec("ALTER TABLE outbox ADD COLUMN payload TEXT");
@@ -255,6 +257,7 @@ export function dashboardData(db, now = new Date()) {
       balance: db.prepare("SELECT cents,checked_at AS checkedAt,error FROM account_balances WHERE account_id=?").get(account.id) || null,
     })),
     coupons,
+    failures: listFailures(db),
     balanceChanges: db.prepare(
       "SELECT id,account_id AS accountId,previous_cents AS previousCents,cents,checked_at AS checkedAt FROM balance_changes ORDER BY id DESC LIMIT 200",
     ).all(),

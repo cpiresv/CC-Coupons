@@ -9,6 +9,7 @@ import { runChecks } from "./monitor.js";
 import { isBusy } from "./lock.js";
 import { activateCard } from "./cards.js";
 import { sendCardPhoto } from "./notifications.js";
+import { failureScreen } from "./failures.js";
 
 function localHosts() {
   const addresses = Object.values(os.networkInterfaces())
@@ -73,6 +74,11 @@ export function createApp(db, check = runChecks, privateHost = tailscaleHost, ac
       dailyTime: process.env.DAILY_CHECK_TIME || "09:00",
     }),
   );
+  app.get("/api/failures/:id/screen", (req, res) => {
+    const screen = /^\d{1,15}$/.test(req.params.id) && failureScreen(db, Number(req.params.id));
+    if (!screen) return res.status(404).json({ error: "Screen unavailable" });
+    res.type("text/plain").send(screen);
+  });
   app.post("/api/cards/:accountId/activate", async (req, res) => {
     if (!req.is("application/json")) return res.status(415).json({ error: "JSON required" });
     const { accountId } = req.params;

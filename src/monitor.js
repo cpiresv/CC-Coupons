@@ -20,6 +20,10 @@ import {
 import { acquireLock } from "./lock.js";
 import { flushNotifications } from "./notifications.js";
 import { checkAndroid } from "./android.js";
+import { saveFailure, markRecovered } from "./failures.js";
+
+// The app showed something unexpected. Another popup-free start often reads normally, so these get one clean retry.
+const screenCodes = ["LAYOUT_CHANGED", "APP_DECISION_REQUIRED", "UNVERIFIED_EMPTY_STATE", "DUPLICATE_COUPONS"];
 
 export async function log(event, account, code, count, source) {
   const line = JSON.stringify({
@@ -40,7 +44,7 @@ export function safeCode(error) {
   if (error.name === "TimeoutError") return "TIMEOUT";
   return "CHECK_FAILED";
 }
-export async function runChecks(db, id = "all", { scheduledDay, onProgress = () => {} } = {}) {
+export async function runChecks(db, id = "all", { scheduledDay, onProgress = () => {}, check = checkAndroid } = {}) {
   const selected = selectAccounts(id);
   const release = acquireLock(db);
   try {
@@ -53,18 +57,21 @@ export async function runChecks(db, id = "all", { scheduledDay, onProgress = () 
         "INSERT INTO metadata VALUES('scheduled_day',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
       ).run(scheduledDay);
     }
-    const checkAccount = async (account) => {
+    const failures = new Map(selected.map((account) => [account.id, []]));
+    const checkAccount = async (account, secondTry = false) => {
       const progress = (update) => onProgress(account.id, update);
       await log("check_started", account.id, undefined, undefined, account.source);
       let succeeded = false;
-      for (let attempt = 0; attempt < 3; attempt++) {
+      const attempts = secondTry ? 1 : 3;
+      for (let attempt = 0; attempt < attempts; attempt++) {
         let profile;
         let page;
         try {
           progress({ stage: "opening" });
           let coupons;
           if (account.source === "android") {
-            coupons = await checkAndroid(account.id, (balance) => saveBalance(db, account.id, balance), progress);
+            coupons = await check(account.id, (balance) => saveBalance(db, account.id, balance), progress,
+              { onFailure: (failure) => failures.get(account.id).push(saveFailure(db, account.id, failure)) });
           } else {
             profile = await openCheckProfile(account.id);
             page = profile.page;
@@ -84,6 +91,7 @@ export async function runChecks(db, id = "all", { scheduledDay, onProgress = () 
           const changes = saveSnapshot(db, account.id, coupons);
           await log("check_success", account.id, undefined, coupons.length, profile?.source || account.source);
           succeeded = true;
+          markRecovered(db, failures.get(account.id));
           progress({ stage: "done", count: coupons.length });
           return {
             accountId: account.id,
@@ -100,7 +108,12 @@ export async function runChecks(db, id = "all", { scheduledDay, onProgress = () 
             "SITE_UNAVAILABLE",
             "CHECK_FAILED",
           ].includes(code);
-          if (!retryable || attempt === 2) {
+          if (!secondTry && account.source === "android" && screenCodes.includes(code)) {
+            await log("check_retry_planned", account.id, code, undefined, account.source);
+            progress({ stage: "second_try" });
+            return { accountId: account.id, ok: false, code, secondTry: true };
+          }
+          if (!retryable || attempt === attempts - 1) {
             if (page) await debugScreenshot(page, account.id);
             recordFailure(db, account.id, code);
             await log("check_failed", account.id, code, undefined, profile?.source || account.source);
@@ -127,6 +140,15 @@ export async function runChecks(db, id = "all", { scheduledDay, onProgress = () 
     for (const account of selected) {
       try {
         results.push(await checkAccount(account));
+      } catch (error) {
+        firstFailure ??= { error };
+      }
+    }
+    // The retry runs last: it starts the emulator and the app again, and returns to Home. It never signs in.
+    for (const [index, result] of results.entries()) {
+      if (!result.secondTry) continue;
+      try {
+        results[index] = await checkAccount(selected.find((account) => account.id === result.accountId), true);
       } catch (error) {
         firstFailure ??= { error };
       }

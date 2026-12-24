@@ -14,16 +14,19 @@ const label = (node) => node.text || node["content-desc"] || "";
 const cardScreen = (ns) => ns.some((n) => n["resource-id"] === "CloseUseCard" && visible(n));
 const appRoot = (n) => n["resource-id"] === "android:id/content" && visible(n);
 
+// The card itself opens as a sheet, so the general popup closer must leave it open.
+const cardOptions = { keepPopups: true };
+
 export async function openCardScreen(device) {
   let nodes = await device.waitFor((ns) => ns.some((n) => n["resource-id"] === "UseCardLink" && visible(n)));
   await device.tap(nodes.find((n) => n["resource-id"] === "UseCardLink" && visible(n)), nodes);
   nodes = await device.waitFor((ns) => cardScreen(ns) ||
-    ns.some((n) => /-Skip$/.test(n["resource-id"] || "") && label(n) === "Saltar" && visible(n)));
+    ns.some((n) => /-Skip$/.test(n["resource-id"] || "") && label(n) === "Saltar" && visible(n)), cardOptions);
   const skip = nodes.find((n) => /-Skip$/.test(n["resource-id"] || "") && label(n) === "Saltar" && visible(n));
   if (skip) await device.tap(skip, nodes);
   return device.waitFor((ns) => cardScreen(ns) && ns.some(appRoot) &&
     ns.some((n) => n["resource-id"] === "UniqueCodeParentContainer" && visible(n)) &&
-    ns.some((n) => label(n) === "codigo de barras" && visible(n)));
+    ns.some((n) => label(n) === "codigo de barras" && visible(n)), cardOptions);
 }
 
 export function cardBounds(nodes) {
