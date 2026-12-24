@@ -125,7 +125,7 @@ test("unexpected worker failure keeps the lock until the other accounts finish",
   const rejected = assert.rejects(run, /simulated storage failure/);
   try {
     await until(() => started.length === 1);
-    gates.get("account-1").reject(new CheckError("LAYOUT_CHANGED"));
+    gates.get("account-1").reject(new CheckError("DISCOUNT_UNCONFIRMED"));
     await failed.promise;
     await until(() => started.length === 2);
     assert.equal(isBusy(db), true);
@@ -242,5 +242,30 @@ test("Daily checks save balances independently from coupon success, and manual c
     assert.equal(dashboardData(db).accounts[1].balance.cents, 5678);
     assert.equal(dashboardData(db).accounts[1].balance.error, 0);
     assert.deepEqual(balanceAlerts, [1, 2]);
+  } finally { db.close(); }
+});
+
+test("a changed screen gets one clean retry after the other accounts, and only the final result counts as a failure", async () => {
+  const db = openStore(":memory:");
+  const started = [];
+  const broken = { "account-1": ["LAYOUT_CHANGED"], "account-2": ["LAYOUT_CHANGED", "LAYOUT_CHANGED"], "account-3": ["AUTH_REQUIRED"] };
+  checkAndroid = async (id, _onBalance, _onProgress, { onFailure }) => {
+    started.push(id);
+    const code = broken[id].shift();
+    if (!code) return [coupon];
+    onFailure({ code, stage: "coupons", step: "Galp 1/2", appVersion: "9.9.9", screen: "[]" });
+    throw new CheckError(code);
+  };
+  flushNotifications = async () => {};
+  try {
+    const results = await runChecks(db);
+    assert.deepEqual(started, [...ids, "account-1", "account-2"]);
+    assert.deepEqual(results.map(result => result.code ?? "ok"), ["ok", "LAYOUT_CHANGED", "AUTH_REQUIRED"]);
+    const { accounts, failures } = dashboardData(db);
+    assert.deepEqual(accounts.map(account => account.failures), [0, 1, 1]);
+    assert.deepEqual(failures.map(({ accountId, recovered }) => [accountId, recovered]),
+      [["account-2", false], ["account-3", false], ["account-2", false], ["account-1", true]]);
+    assert.equal(failures[0].step, "Galp 1/2");
+    assert.equal(failures[0].screen, undefined);
   } finally { db.close(); }
 });

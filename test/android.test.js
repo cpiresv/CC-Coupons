@@ -189,9 +189,9 @@ test("The exclusive coupon popup closes before account identity verification", a
   const number = node(undefined, "1234567890123");
   const section = node("Client_AccountNumber", "", { children: [number] });
   const back = node("b2-b1-Back", "Voltar página anterior");
-  const close = node(undefined, "", { "content-desc": "Fechar", interactions: ["CLICKABLE", "FOCUSABLE"] });
+  const close = node(undefined, "", { "content-desc": "Fechar", interactions: ["CLICKABLE", "FOCUSABLE"], bounds: "[897,364][947,435]" });
   const unrelatedClose = { ...close };
-  const popup = node("b36-PopupVouchers_", "", {
+  const popup = node("b36-PopupVouchers_", "", { bounds: "[0,0][1080,2400]",
     children: [node("b36-b2-stack", "", { children: [close, node(undefined, "NOVO CUPÃO EXCLUSIVO APP!")] })],
   });
   const home = [avatar];
@@ -216,7 +216,8 @@ test("The exclusive coupon popup closes before account identity verification", a
   await assert.rejects(waitForAndroid(device, () => true), { code: "LAYOUT_CHANGED" });
   assert.deepEqual(tapped, [close, close]);
 
-  for (const children of [[], [close, { ...close }], [{ ...close, hidden: true }]]) {
+  const title = node(undefined, "NOVO CUPÃO EXCLUSIVO APP!");
+  for (const children of [[title, close, { ...close, bounds: "[100,900][300,1000]" }], [title, { ...close, hidden: true }]]) {
     screen = [avatar, unrelatedClose, ...layoutNodes([{ ...popup, children }])];
     device.tap = async () => assert.fail("A close control outside the popup or an ambiguous control must not be tapped");
     await assert.rejects(waitForAndroid(device, () => true), { code: "LAYOUT_CHANGED" });
@@ -312,8 +313,9 @@ test("An observed app update gets a bounded wait and cannot make covered control
 test("Rating popups close before covered controls count as ready, without submitting a rating", async () => {
   const screen = [node("b30-CouponsLink", "Cupões")];
   const title = node("b34-b11-b1-b1-Title", "AJUDE-NOS A MELHORAR");
-  const close = { "content-desc": "fechar avaliação", interactions: ["CLICKABLE", "FOCUSABLE"] };
-  const popup = [...screen, title, close, node("b34-b11-b1-b1-Buttons", "Avaliar")];
+  const close = { "content-desc": "fechar avaliação", interactions: ["CLICKABLE", "FOCUSABLE"], bounds: "[889,420][1010,551]" };
+  const dialog = children => layoutNodes([{ class: "android.app.AlertDialog", bounds: "[52,401][1026,1997]", children }]);
+  const popup = [...screen, ...dialog([title, close, node("b34-b11-b1-b1-Buttons", "Avaliar")])];
   let taps = 0, predicates = 0;
   const device = {
     read: async () => taps ? screen : popup,
@@ -330,13 +332,13 @@ test("Rating popups close before covered controls count as ready, without submit
   assert.equal(taps, 2);
   assert.equal(predicates, 0);
 
-  for (const controls of [[], [close, close], [{ ...close, hidden: true }], [{ ...close, "off-screen": true }], [{ ...close, interactions: [] }]]) {
-    device.read = async () => [...screen, title, ...controls];
+  for (const controls of [[], [close, { ...close, bounds: "[100,420][200,551]" }], [{ ...close, interactions: [] }]]) {
+    device.read = async () => [...screen, ...dialog([title, ...controls])];
     device.tap = async () => assert.fail("An absent or ambiguous close control must not be tapped");
     await assert.rejects(waitForAndroid(device, ready), { code: "LAYOUT_CHANGED" });
   }
 
-  const hiddenPopup = [...screen, { ...title, hidden: true }, close];
+  const hiddenPopup = [...screen, ...dialog([title, close]).map(n => ({ ...n, hidden: true }))];
   device.read = async () => hiddenPopup;
   assert.equal(await waitForAndroid(device, ready), hiddenPopup);
   const unrelated = [...screen, node("other-Title", "Another dialog"), close];

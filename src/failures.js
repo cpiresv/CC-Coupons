@@ -48,11 +48,12 @@ function safeText(node, inDialog, names) {
 }
 
 /** Copies a screen tree in the reader's own format, without personal data, so that the simulator can replay it. */
-export function captureScreen(tree, names = new Set()) {
+export function captureScreen(tree, names = new Set(), { limit = 300000 } = {}) {
   const dialog = new Set(findDialog(layoutNodes(tree))?.nodes || []);
   const personal = new Set([...names, ...configuredNames()].map((word) => word.toLowerCase()));
   const known = names.size ? personal : new Set();
-  const copy = (node) => {
+  const copy = (withHidden) => (node) => {
+    if (!withHidden && node.hidden) return null;
     const result = {};
     for (const key of ["type", "active", "class", "bounds", "center", "interactions", "hidden", "off-screen", "state"])
       if (node[key] !== undefined) result[key] = node[key];
@@ -64,12 +65,15 @@ export function captureScreen(tree, names = new Set()) {
     // The status bar and the launcher hold notifications of other apps.
     const foreign = /^com\.(?:android\.systemui|google\.android\.apps\.nexuslauncher):/.test(id(node));
     if (foreign) return result;
-    for (const key of ["content", "children"]) if (node[key]) result[key] = node[key].map(copy);
+    for (const key of ["content", "children"]) if (node[key]) result[key] = node[key].map(copy(withHidden)).filter(Boolean);
     return result;
   };
-  const windows = tree.map((window) => ["SYSTEM", "INPUT_METHOD"].includes(window.type) ? null : copy(window)).filter(Boolean);
-  const json = JSON.stringify(windows);
-  return json.length <= 300000 ? json : null;
+  // An unusually long screen keeps only its visible part.
+  for (const withHidden of [true, false]) {
+    const json = JSON.stringify(tree.filter((window) => !["SYSTEM", "INPUT_METHOD"].includes(window.type)).map(copy(withHidden)).filter(Boolean));
+    if (json.length <= limit) return json;
+  }
+  return null;
 }
 
 /** An indented text version of a saved screen, for reading in the dashboard. */

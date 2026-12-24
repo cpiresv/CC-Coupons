@@ -35,7 +35,7 @@ const full = [0, 0, width, height];
 
 /** A popup in the app's own style. Buttons are [label, box, effect, extra]. */
 export function popup(resourceId, texts, buttons, { cls, box = [52, 401, 1026, 1997] } = {}) {
-  return (sim, close) => el(resourceId, "", box, { cls, children: [
+  return (sim, close) => el(resourceId, "", box, { cls, modal: true, children: [
     ...texts.map((text, i) => el(null, text, [107, 900 + i * 120, 973, 1000 + i * 120], { cls: "android.widget.TextView" })),
     ...buttons.map(([text, position, effect = "close", extra = {}]) => el(extra.id, text, position, {
       on: () => { sim.pressed.push(text || extra.id || "unlabelled"); if (effect === "close") close(); else if (typeof effect === "function") effect(sim, close); },
