@@ -269,3 +269,35 @@ test("a changed screen gets one clean retry after the other accounts, and only t
     assert.equal(failures[0].screen, undefined);
   } finally { db.close(); }
 });
+
+test("One notice names the accounts that were not read, what is missing and the day of the saved data", async () => {
+  const db = openStore(":memory:");
+  const lastGoodDay = new Date("2026-11-05T09:00:00.000Z");
+  const checkedAt = new Date().toISOString();
+  const today = new Intl.DateTimeFormat("pt-PT", { day: "2-digit", month: "2-digit", timeZone: "Europe/Lisbon" }).format(new Date());
+  saveSnapshot(db, "account-1", [coupon], lastGoodDay);
+  saveBalance(db, "account-1", { cents: 100, checkedAt: "2026-11-04T09:00:00.000Z" });
+  saveBalance(db, "account-2", { cents: 200, checkedAt: lastGoodDay.toISOString() });
+  const missing = { "account-1": ["coupons", "balance"], "account-2": ["balance"], "account-3": ["coupons", "balance"] };
+  checkAndroid = async (id, onBalance) => {
+    onBalance(missing[id]?.includes("balance") ? null : { cents: 300, checkedAt });
+    if (missing[id]?.includes("coupons")) throw new CheckError("DISCOUNT_UNCONFIRMED");
+    return [coupon];
+  };
+  flushNotifications = async () => {};
+  const notices = () => db.prepare("SELECT message FROM outbox WHERE id LIKE 'unread:%' ORDER BY rowid").all().map((row) => row.message);
+  try {
+    const names = Object.fromEntries(db.prepare("SELECT id,name FROM accounts").all().map(({ id, name }) => [id, name]));
+    await runChecks(db);
+    assert.deepEqual(notices(), [[
+      `Não foi possível ler tudo na verificação de ${today}. Falta:`,
+      `${names["account-1"]}: cupões (dados de 05/11) e saldo (dados de 04/11)`,
+      `${names["account-2"]}: saldo (dados de 05/11)`,
+      `${names["account-3"]}: cupões e saldo (ainda sem dados)`,
+      "Até à próxima leitura, contam os dados do último dia lido.",
+    ].join("\n")]);
+    for (const id of Object.keys(missing)) delete missing[id];
+    await runChecks(db);
+    assert.equal(notices().length, 1);
+  } finally { db.close(); }
+});

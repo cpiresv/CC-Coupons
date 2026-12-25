@@ -16,6 +16,7 @@ import {
   saveBalance,
   recordFailure,
   queueSavedExpiryReminders,
+  queueUnreadNotice,
   confirmedDiscount,
 } from "./storage.js";
 import { acquireLock } from "./lock.js";
@@ -156,6 +157,7 @@ export async function runChecks(db, id = "all", { scheduledDay, onProgress = () 
       }
     }
     if (firstFailure) throw firstFailure.error;
+    queueUnreadNotice(db, results);
     queueSavedExpiryReminders(db);
     await flushNotifications(db);
     return results;

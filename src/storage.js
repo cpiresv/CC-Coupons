@@ -7,6 +7,7 @@ import { couponStatus, expiring } from "./dates.js";
 import { listFailures } from "./failures.js";
 
 const euros = new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" });
+const shortDay = new Intl.DateTimeFormat("pt-PT", { day: "2-digit", month: "2-digit", timeZone: "Europe/Lisbon" });
 const signedEuros = new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR", signDisplay: "always" });
 
 export function openStore(filename = path.join(dataDir, "coupons.sqlite")) {
@@ -222,6 +223,23 @@ export function confirmedDiscount(db, { brand, code, startDate, endDate, descrip
     .all(brand, code, startDate, endDate, description).map((row) => row.discount);
   const value = found.length === 1 && found[0]?.match(/^(\d+(?:,\d+)?)(?:%| €)$/u)?.[1];
   return value && Number(value.replace(",", ".")) === Number(amount) ? found[0] : null;
+}
+
+/** One notice per check, only when the coupons or the balance of an account could not be read. */
+export function queueUnreadNotice(db, results, now = new Date()) {
+  const from = (at) => at ? `dados de ${shortDay.format(new Date(at))}` : "ainda sem dados";
+  const lines = results.flatMap(({ accountId, ok }) => {
+    const account = db.prepare(`SELECT name,last_success,account_balances.error,checked_at FROM accounts
+      LEFT JOIN account_balances ON account_id=id WHERE id=?`).get(accountId);
+    const missing = [!ok && ["cupões", from(account.last_success)], account.error && ["saldo", from(account.checked_at)]].filter(Boolean);
+    if (!missing.length) return [];
+    const sameDay = new Set(missing.map(([, day]) => day)).size === 1;
+    return `${account.name}: ${sameDay ? `${missing.map(([name]) => name).join(" e ")} (${missing[0][1]})`
+      : missing.map(([name, day]) => `${name} (${day})`).join(" e ")}`;
+  });
+  if (!lines.length) return;
+  enqueue(db, `unread:${now.toISOString()}`,
+    `Não foi possível ler tudo na verificação de ${shortDay.format(now)}. Falta:\n${lines.join("\n")}\nAté à próxima leitura, contam os dados do último dia lido.`, now);
 }
 
 export function queueSavedExpiryReminders(db, now = new Date()) {
