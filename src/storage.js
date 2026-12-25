@@ -211,6 +211,19 @@ export function recordFailure(db, accountId, code, now = new Date()) {
   });
 }
 
+/**
+ * The discount that an earlier check confirmed from the image of this same coupon, in any account.
+ * Everything that the app gives as text must be equal: brand, code, dates, conditions and amount.
+ */
+export function confirmedDiscount(db, { brand, code, startDate, endDate, description }, amount) {
+  const found = db.prepare(`SELECT DISTINCT json_extract(payload,'$.discount') AS discount FROM coupons
+    WHERE json_extract(payload,'$.discountSource')='android-image' AND json_extract(payload,'$.brand')=? AND json_extract(payload,'$.code')=?
+      AND json_extract(payload,'$.startDate')=? AND json_extract(payload,'$.endDate')=? AND json_extract(payload,'$.description')=?`)
+    .all(brand, code, startDate, endDate, description).map((row) => row.discount);
+  const value = found.length === 1 && found[0]?.match(/^(\d+(?:,\d+)?)(?:%| €)$/u)?.[1];
+  return value && Number(value.replace(",", ".")) === Number(amount) ? found[0] : null;
+}
+
 export function queueSavedExpiryReminders(db, now = new Date()) {
   const rows = db
     .prepare(

@@ -522,6 +522,16 @@ test("Collection matches the Sol tab to the SOL Natal coupon badge", async () =>
   assert.ok(coupons.some(coupon => coupon.key === "Sol:18508574:2026-12-03" && coupon.discount === "15%"));
 });
 
+test("Collection uses an earlier confirmation of the same coupon instead of its image", async () => {
+  const asked = [];
+  const coupons = await collectAndroidCoupons(fakeDevice({ secondOffer: { code: "20000002", brand: "Wells", discount: "10.00000000" } }), undefined, {
+    confirmedDiscount: (coupon, amount) => { asked.push([coupon.code, amount]); return "10%"; },
+  });
+  assert.deepEqual(asked, [["20000002", "10.00000000"]]);
+  const { discount, discountSource } = coupons.find(({ code }) => code === "20000002");
+  assert.deepEqual([discount, discountSource], ["10%", "android-image"]);
+});
+
 test("Collection matches the note! tab to Note Natal in the list and details", async () => {
   const secondOffer = {
     code: "18508628", brand: "note!", insignia: "Note Natal", discount: "15 %",

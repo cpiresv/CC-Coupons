@@ -111,6 +111,15 @@ test("macOS reads the spendable balance region without using lifetime savings or
       assert.ok(Date.parse(balance.checkedAt) >= before && Date.parse(balance.checkedAt) <= Date.now());
     }
     const zero = await readFile(filename);
+    // The app gives the amount as text. A picture with another amount never confirms it.
+    const shown = (text) => [...screen, { text, bounds: "[360,160][550,250]" }];
+    const texts = ["9,99 €", "0,00 €"];
+    let reads = 0;
+    assert.equal((await readAndroidBalance({
+      capture: async () => { reads++; return zero; },
+      waitFor: async (predicate) => assert.equal(predicate(shown(texts.shift())), true),
+    })).cents, 0);
+    assert.equal(reads, 2);
     await execute("/usr/bin/swift", ["test/fixtures/balance-image.swift", filename, "••,•• €"]);
     await assert.rejects(execute("/usr/bin/swift", ["src/read-balance.swift", filename, ...balanceBounds(screen).map(String)]));
     const loading = await readFile(filename);

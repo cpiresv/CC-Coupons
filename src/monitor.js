@@ -16,6 +16,7 @@ import {
   saveBalance,
   recordFailure,
   queueSavedExpiryReminders,
+  confirmedDiscount,
 } from "./storage.js";
 import { acquireLock } from "./lock.js";
 import { flushNotifications } from "./notifications.js";
@@ -71,7 +72,8 @@ export async function runChecks(db, id = "all", { scheduledDay, onProgress = () 
           let coupons;
           if (account.source === "android") {
             coupons = await check(account.id, (balance) => saveBalance(db, account.id, balance), progress,
-              { onFailure: (failure) => failures.get(account.id).push(saveFailure(db, account.id, failure)) });
+              { onFailure: (failure) => failures.get(account.id).push(saveFailure(db, account.id, failure)),
+                confirmedDiscount: (coupon, amount) => confirmedDiscount(db, coupon, amount) });
           } else {
             profile = await openCheckProfile(account.id);
             page = profile.page;

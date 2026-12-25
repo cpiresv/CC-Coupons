@@ -22,6 +22,7 @@ import {
   recordFailure,
   dashboardData,
   enqueue,
+  confirmedDiscount,
 } from "../src/storage.js";
 import { acquireLock } from "../src/lock.js";
 import { flushNotifications } from "../src/notifications.js";
@@ -614,4 +615,21 @@ test("Expiry reminders survive a failed refresh and identify stale availability"
     assert.equal(reminders.length, 1);
     assert.match(reminders[0].message, /Último registo confirmado/);
   });
+});
+
+test("A discount confirmed from an image counts for the same coupon in every account, and only with the same text", () => {
+  const db = openStore(":memory:");
+  try {
+    const wells = coupon({ key: "Wells:10000002:2026-10-26", brand: "Wells", code: "10000002", discount: "10%", description: "NUMA COMPRA DE ÓTICA", discountSource: "android-image" });
+    saveSnapshot(db, "account-1", [wells], now);
+    assert.equal(confirmedDiscount(db, { ...wells, discount: null }, "10.00000000"), "10%");
+    for (const [change, amount] of [[{}, "15.00000000"], [{}, undefined], [{ code: "10000003" }, "10"], [{ endDate: "2026-12-31" }, "10"], [{ description: "OUTRA COMPRA" }, "10"], [{ brand: "Continente" }, "10"]])
+      assert.equal(confirmedDiscount(db, { ...wells, ...change }, amount), null);
+    // Two accounts with different units prove nothing.
+    saveSnapshot(db, "account-2", [{ ...wells, discount: "10 €" }], now);
+    assert.equal(confirmedDiscount(db, wells, "10"), null);
+    // A discount that did not come from an image is not a confirmation.
+    saveSnapshot(db, "account-3", [coupon({ key: "Galp:10000004:2026-10-26", brand: "Galp", code: "10000004", discount: "5%", discountSource: "android-accessibility" })], now);
+    assert.equal(confirmedDiscount(db, coupon({ brand: "Galp", code: "10000004" }), "5"), null);
+  } finally { db.close(); }
 });

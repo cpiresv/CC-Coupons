@@ -5,7 +5,7 @@ import ImageIO
 // Read only the home screen's balance region, excluding lifetime savings and offers.
 do {
     let args = CommandLine.arguments
-    guard args.count == 8 || (args.count == 9 && args[8] == "cpu"),
+    guard args.count == 8 || args.count == 9,
           let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: args[1]) as CFURL, nil),
           let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw NSError(domain: "BalanceImage", code: 1) }
     let values = args[2...7].compactMap(Double.init)
@@ -15,16 +15,25 @@ do {
     let rect = CGRect(x: values[0] * sx, y: values[1] * sy,
                       width: (values[2] - values[0]) * sx, height: (values[3] - values[1]) * sy).integral
     guard rect.width > 0, rect.height > 0,
-          CGRect(x: 0, y: 0, width: image.width, height: image.height).contains(rect) else { throw NSError(domain: "BalanceBounds", code: 2) }
+          CGRect(x: 0, y: 0, width: image.width, height: image.height).contains(rect),
+          let cropped = image.cropping(to: rect) else { throw NSError(domain: "BalanceBounds", code: 2) }
+    // The app can also give the amount as text. Then the fast reader, which needs no model, only has to see the same amount.
+    if args.count == 9 {
+        let fast = VNRecognizeTextRequest()
+        fast.recognitionLevel = .fast
+        fast.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: cropped).perform([fast])
+        let digits = { (text: String) in text.filter { $0.isNumber || $0 == "," } }
+        let seen = (fast.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+            .filter { $0.range(of: #"^\d[\d.\s]*,\d{2}\s*€?$"#, options: .regularExpression) != nil }
+        if seen.count == 1 && digits(seen[0]) == digits(args[8]) {
+            print(String(decoding: try JSONSerialization.data(withJSONObject: ["amount": args[8]]), as: UTF8.self))
+            exit(0)
+        }
+    }
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate
     request.usesLanguageCorrection = false
-    // A repeated read avoids the Neural Engine, which can stall.
-    if args.count == 9, #available(macOS 14.0, *) {
-        for (stage, devices) in try request.supportedComputeStageDevices {
-            if let cpu = devices.first(where: { if case .cpu = $0 { return true }; return false }) { request.setComputeDevice(cpu, for: stage) }
-        }
-    }
     // Full-screen context keeps zero amounts upright; accept text only inside the balance region.
     try VNImageRequestHandler(cgImage: image).perform([request])
     let amounts = (request.results ?? []).filter {

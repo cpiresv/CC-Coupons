@@ -9,7 +9,7 @@ import { selectAccounts, dataDir, root } from "./config.js";
 import { lisbonParts, parseDateRange } from "./dates.js";
 import { CheckError } from "./extraction.js";
 import { readAndroidBalance } from "./balance.js";
-import { readAndroidDiscount } from "./discount.js";
+import { labelledAmount, readAndroidDiscount } from "./discount.js";
 import {
   accountNumber, backControl, bounds as boxOf, center, clickable, couponLinks, couponsTab, dialogAction, findDialog,
   label, layoutNodes, noCoupons, profileButton, signedOut, storeTabs, termsScreen, visible,
@@ -205,7 +205,7 @@ async function goBack(device, nodes, predicate) {
   return device.waitFor(predicate, { timeout: 15000 });
 }
 
-export async function collectAndroidCoupons(device, onProgress = () => {}) {
+export async function collectAndroidCoupons(device, onProgress = () => {}, { confirmedDiscount = () => null } = {}) {
   let nodes = await device.waitFor((ns) => !!couponsTab(ns));
   nodes = await navigate(device, nodes, couponsTab(nodes), (ns) => storeTabs(ns).length > 0);
   const brands = storeTabs(nodes).map(label);
@@ -255,7 +255,7 @@ export async function collectAndroidCoupons(device, onProgress = () => {}) {
         } catch { return false; }
       });
       if (!coupon.discount) {
-        coupon.discount = await readAndroidDiscount(device, nodes);
+        coupon.discount = confirmedDiscount(coupon, labelledAmount(nodes)) ?? await readAndroidDiscount(device, nodes);
         coupon.discountSource = "android-image";
       }
       positions.add(position);
@@ -774,7 +774,7 @@ async function recordAndroidError(accountId, device, error, suffix, step, onFail
 }
 
 export async function checkAndroid(accountId, onBalance = () => {}, onProgress = () => {}, {
-  onFailure, open = openAndroid, readBalance = readAndroidBalance,
+  onFailure, confirmedDiscount, open = openAndroid, readBalance = readAndroidBalance,
 } = {}) {
   let step = { stage: "opening" };
   const progress = (update) => { step = update; onProgress(update); };
@@ -794,7 +794,7 @@ export async function checkAndroid(accountId, onBalance = () => {}, onProgress =
     reportedBalance = true;
     onBalance(balance);
     progress({ stage: "coupons" });
-    return collectAndroidCoupons(reader, progress);
+    return collectAndroidCoupons(reader, progress, { confirmedDiscount });
   };
   try {
     step = { stage: "advent" };

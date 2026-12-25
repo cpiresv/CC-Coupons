@@ -12,12 +12,19 @@ function failureReason({ cause }) {
   return cause.reason || (cause.code === "DISCOUNT_UNCONFIRMED" ? "no match with the label" : "no picture");
 }
 
+/** The amount in the label of the one coupon image. The label can omit the unit. */
+export function labelledAmount(nodes) {
+  const images = nodes.filter((n) => n["resource-id"]?.endsWith("-Image"));
+  const text = images.length === 1 ? label(images[0]) : "";
+  return text.match(/^Desconto (\d+(?:[.,]\d+)?) em Cartão na marca .+$/iu)?.[1].replace(",", ".");
+}
+
 /** Reads the discount from the coupon's image. An unclear image gets a new picture and another try, up to `tries`. */
 export async function readAndroidDiscount(device, nodes, { tries = 3, wait = 3000 } = {}) {
   const coupon = imageLabels(nodes);
   const reasons = [];
   for (let attempt = 1; ; attempt++) {
-    try { return await readDiscountOnce(device, nodes, attempt > 1); }
+    try { return await readDiscountOnce(device, nodes); }
     catch (error) {
       reasons.push(failureReason(error));
       if (attempt >= tries) throw Object.assign(error, { detail: `discount image: ${reasons.join(", ")}` });
@@ -28,10 +35,10 @@ export async function readAndroidDiscount(device, nodes, { tries = 3, wait = 300
   }
 }
 
-async function readDiscountOnce(device, nodes, cpu) {
+async function readDiscountOnce(device, nodes) {
   const images = nodes.filter(n => n["resource-id"]?.endsWith("-Image"));
   const image = images.length === 1 && images[0];
-  const expected = (image?.text || image?.["content-desc"] || "").match(/^Desconto (\d+(?:[.,]\d+)?) em Cartão na marca .+$/iu)?.[1];
+  const expected = labelledAmount(nodes);
   const bounds = node => node?.bounds?.match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/)?.slice(1).map(Number);
   const region = bounds(image);
   const screen = bounds(nodes.find(n => n.class === "android.webkit.WebView" && !n.hidden && !n["off-screen"]));
@@ -43,10 +50,10 @@ async function readDiscountOnce(device, nodes, cpu) {
   try {
     const filename = path.join(directory, "screen.png");
     await writeFile(filename, await device.capture(), { mode: 0o600 });
-    const { discount } = await readImage("read-discount.swift", [filename, ...region, ...screen.slice(2)], { cpu });
+    const { discount } = await readImage("read-discount.swift", [filename, ...region, ...screen.slice(2)]);
     const amount = discount?.match(/^(\d+(?:[.,]\d+)?)\s*(%|€)$/u);
-    if (!amount || !Number.isFinite(Number(expected.replace(",", "."))) ||
-        Number(amount[1].replace(",", ".")) !== Number(expected.replace(",", "."))) throw new CheckError("DISCOUNT_UNCONFIRMED");
+    if (!amount || !Number.isFinite(Number(expected)) ||
+        Number(amount[1].replace(",", ".")) !== Number(expected)) throw new CheckError("DISCOUNT_UNCONFIRMED");
     return amount[1].replace(".", ",") + (amount[2] === "%" ? "%" : " €");
   } catch (error) {
     throw Object.assign(new CheckError("DISCOUNT_UNCONFIRMED"), { cause: error });

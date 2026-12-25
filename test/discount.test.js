@@ -35,7 +35,6 @@ test("An unclear discount image gets a new picture of the same coupon, and never
       try { return [await readWithRetries(device, coupon, { wait: 0 }), captures]; }
       catch (error) { return [error.code, captures, error.detail.replace(/\d+ s/g, "0 s")]; }
     };
-    // The second and third try use the processor only.
     assert.deepEqual(await run("empty", "clear"), ["15%", 2]);
     assert.deepEqual(await run("empty", "other", "clear"), ["15%", 3]);
     assert.deepEqual(await run("other", "empty", "other", "clear"),

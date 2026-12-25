@@ -33,6 +33,17 @@ export function balanceBounds(nodes) {
   return [...region, screen[2], screen[3]];
 }
 
+const isAmount = (node) => visible(node) && /^[\d.\s]+,\d{2}\s*€$/u.test(label(node).trim());
+
+/** The amount that the app shows as text inside the balance region. The picture must show the same amount. */
+function amountInside(nodes, [left, top, right, bottom]) {
+  const amounts = new Set(nodes.filter((n) => {
+    const box = isAmount(n) && boxOf(n);
+    return box && box[0] >= left && box[1] >= top && box[2] <= right && box[3] <= bottom;
+  }).map((n) => label(n).trim()));
+  return amounts.size === 1 ? [...amounts][0] : undefined;
+}
+
 // If the balance container has another name, the one amount beside the lifetime savings marks the region.
 // The image must then show that same amount.
 function balanceBesideSavings(nodes) {
@@ -41,13 +52,13 @@ function balanceBesideSavings(nodes) {
   if (!screen || !savings.length) return null;
   const [, top, , bottom] = savings[0];
   const amounts = nodes.filter((n) => {
-    const box = visible(n) && /^[\d.\s]+,\d{2}\s*€$/u.test(label(n).trim()) && boxOf(n);
+    const box = isAmount(n) && boxOf(n);
     return box && Math.abs((box[1] + box[3]) / 2 - (top + bottom) / 2) < screen[3] * .08;
   });
   if (new Set(amounts.map((n) => `${label(n)}${n.bounds}`)).size !== 1) return null;
   const [left, y1, right, y2] = boxOf(amounts[0]);
   return { bounds: [Math.max(0, left - 15), Math.max(0, y1 - 15), Math.min(screen[2], right + 15), Math.min(screen[3], y2 + 15), screen[2], screen[3]],
-    cents: parseBalance(label(amounts[0])) };
+    amount: label(amounts[0]).trim() };
 }
 
 /** Waits for the home screen and returns where the balance is. */
@@ -55,7 +66,10 @@ export async function balanceView(device, timeout = 90000) {
   let view;
   await device.waitFor((nodes) => {
     if (!nodes.some(lifetimeSavings)) return false;
-    try { view = { bounds: balanceBounds(nodes) }; }
+    try {
+      const bounds = balanceBounds(nodes);
+      view = { bounds, amount: amountInside(nodes, bounds) };
+    }
     catch (error) {
       if (error.code !== "BALANCE_UNCONFIRMED") throw error;
       view = nodes.some((n) => n["resource-id"] === "Right") ? null : balanceBesideSavings(nodes);
@@ -77,8 +91,8 @@ export async function readAndroidBalance(device) {
       const checkedAt = new Date().toISOString();
       try {
         await writeFile(screenshot, await device.capture(), { mode: 0o600 });
-        const cents = parseBalance((await readImage("read-balance.swift", [screenshot, ...view.bounds], { cpu: reasons.length > 0 })).amount);
-        if (view.cents !== undefined && view.cents !== cents) throw new CheckError("BALANCE_UNCONFIRMED");
+        const cents = parseBalance((await readImage("read-balance.swift", [screenshot, ...view.bounds, ...(view.amount ? [view.amount] : [])])).amount);
+        if (view.amount && parseBalance(view.amount) !== cents) throw new CheckError("BALANCE_UNCONFIRMED");
         return { cents, checkedAt };
       } catch (error) {
         reasons.push(error.reason || error.code || "no picture");
