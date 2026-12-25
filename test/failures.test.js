@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import http from "node:http";
 import { port } from "../src/config.js";
 import { captureScreen, failureScreen, listFailures, personalWords, saveFailure } from "../src/failures.js";
-import { layoutNodes } from "../src/screens.js";
+import { dialogAction, findDialog, id, layoutNodes } from "../src/screens.js";
 import { createApp } from "../src/server.js";
 import { openStore } from "../src/storage.js";
 
@@ -51,4 +52,16 @@ test("The history keeps the last 60 failures and returns a readable screen", asy
       assert.deepEqual([(await get(failures[1].id)).status, (await get("abc")).status], [404, 404]);
     } finally { server.close(); }
   } finally { db.close(); }
+});
+
+test("The saved promotion page is a popup, and only its close button is a possible tap", async () => {
+  const nodes = layoutNodes(JSON.parse(await readFile(new URL("fixtures/promotion-page.json", import.meta.url), "utf8")));
+  const page = findDialog(nodes);
+  const action = dialogAction(page);
+  assert.deepEqual([action.kind, id(action.node)], ["tap", "b4-b9-b2-b1-Back"]);
+  assert.ok(page.nodes.some((n) => id(n) === "b4-b9-btn_primary"));
+  // Without its close button, the page stops the check. It never leads to the offer or to the Back key.
+  assert.equal(dialogAction({ ...page, nodes: page.nodes.filter((n) => n !== action.node) }).kind, "stop");
+  // The same control on a page that covers nothing belongs to that page.
+  assert.equal(findDialog(nodes.map((n) => id(n) === "b4-MainContent" ? { ...n, hidden: true } : n)), null);
 });

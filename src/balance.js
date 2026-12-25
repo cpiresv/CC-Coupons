@@ -1,12 +1,10 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
-import { dataDir, root, prepareData } from "./config.js";
+import { dataDir, prepareData } from "./config.js";
 import { CheckError } from "./extraction.js";
+import { readImage } from "./image-text.js";
 import { bounds as boxOf, couponsTab, label, profileButton, visible } from "./screens.js";
 
-const execute = promisify(execFile);
 const lifetimeSavings = (node) => visible(node) && label(node).startsWith("Já ganhou");
 
 export function parseBalance(amount) {
@@ -74,16 +72,18 @@ export async function readAndroidBalance(device) {
   try {
     const screenshot = path.join(directory, "screen.png");
     const until = Date.now() + 90000;
+    const reasons = [];
     for (;;) {
       const checkedAt = new Date().toISOString();
       try {
         await writeFile(screenshot, await device.capture(), { mode: 0o600 });
-        const { stdout } = await execute("/usr/bin/swift", [path.join(root, "src/read-balance.swift"), screenshot, ...view.bounds.map(String)], { timeout: 45000, maxBuffer: 4096 });
-        const cents = parseBalance(JSON.parse(stdout).amount);
+        const cents = parseBalance((await readImage("read-balance.swift", [screenshot, ...view.bounds], { cpu: reasons.length > 0 })).amount);
         if (view.cents !== undefined && view.cents !== cents) throw new CheckError("BALANCE_UNCONFIRMED");
         return { cents, checkedAt };
       } catch (error) {
-        if (Date.now() >= until || error.killed) throw error;
+        reasons.push(error.reason || error.code || "no picture");
+        if (Date.now() >= until) throw Object.assign(new CheckError("BALANCE_UNCONFIRMED"),
+          { cause: error, detail: `balance image, ${reasons.length} tries, last: ${reasons.slice(-3).join(", ")}` });
         // The screen capture can fail while the balance is still loading.
         await new Promise(resolve => setTimeout(resolve, 2000));
         view = await balanceView(device, Math.max(1, until - Date.now()));

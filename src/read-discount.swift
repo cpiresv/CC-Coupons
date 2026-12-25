@@ -37,7 +37,7 @@ func matchesArtwork(_ image: CGImage, _ name: String) throws -> Bool {
 // Recover a missing unit from the coupon's discount image, not its surrounding conditions.
 do {
     let args = CommandLine.arguments
-    guard args.count == 8,
+    guard args.count == 8 || (args.count == 9 && args[8] == "cpu"),
           let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: args[1]) as CFURL, nil),
           let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw NSError(domain: "DiscountImage", code: 1) }
     let values = args[2...7].compactMap(Double.init)
@@ -58,6 +58,12 @@ do {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
+        // A repeated read avoids the Neural Engine, which can stall.
+        if args.count == 9, #available(macOS 14.0, *) {
+            for (stage, devices) in try request.supportedComputeStageDevices {
+                if let cpu = devices.first(where: { if case .cpu = $0 { return true }; return false }) { request.setComputeDevice(cpu, for: stage) }
+            }
+        }
         try VNImageRequestHandler(cgImage: cropped).perform([request])
         let amounts = (request.results ?? []).compactMap { $0.topCandidates(1).first }
             .filter { $0.confidence >= 0.9 && $0.string.range(of: #"^\d+(?:[.,]\d+)?\s*[%€]$"#, options: .regularExpression) != nil }

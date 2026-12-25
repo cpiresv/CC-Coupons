@@ -5,7 +5,7 @@ import ImageIO
 // Read only the home screen's balance region, excluding lifetime savings and offers.
 do {
     let args = CommandLine.arguments
-    guard args.count == 8,
+    guard args.count == 8 || (args.count == 9 && args[8] == "cpu"),
           let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: args[1]) as CFURL, nil),
           let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw NSError(domain: "BalanceImage", code: 1) }
     let values = args[2...7].compactMap(Double.init)
@@ -19,6 +19,12 @@ do {
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate
     request.usesLanguageCorrection = false
+    // A repeated read avoids the Neural Engine, which can stall.
+    if args.count == 9, #available(macOS 14.0, *) {
+        for (stage, devices) in try request.supportedComputeStageDevices {
+            if let cpu = devices.first(where: { if case .cpu = $0 { return true }; return false }) { request.setComputeDevice(cpu, for: stage) }
+        }
+    }
     // Full-screen context keeps zero amounts upright; accept text only inside the balance region.
     try VNImageRequestHandler(cgImage: image).perform([request])
     let amounts = (request.results ?? []).filter {

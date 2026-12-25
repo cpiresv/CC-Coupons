@@ -44,6 +44,10 @@ const native = (title, message, buttons) => (sim, close) => ({ type: "APPLICATIO
       on: () => { sim.pressed.push(text); if (effect === accept) accept(sim); close(); } })),
   ] })] });
 
+// As recorded on 25 December 2026: the page has no popup name, and the offer button lies over the tab bar.
+const promotionPage = (buttons) => popup("b4-$b9", ["O ANO AO SEU JEITO"], [...buttons, ["Ver Aqui", [63, 2226, 1018, 2338], accept]], { box: [0, 0, 1080, 2400] });
+const closePage = ["fechar página", [0, 147, 118, 265], "close", { id: "b4-b9-b2-b1-Back", icon: "\ue900" }];
+
 const ok = { result: "ok", tries: 1 }, second = { result: "ok", tries: 2 };
 const stops = (result, tries = 2) => ({ result, tries });
 const breakages = {
@@ -68,6 +72,9 @@ const breakages = {
   "confirmation to sign out": [everywhere(popup("b46-x", ["Quer terminar a sua sessão agora?"], [["Terminar", left, accept], ["Manter", right, accept]], { cls: dialog })), ok],
   "offer to buy": [everywhere(popup("b47-PopupStore", ["Subscreva por 2,99 €"], [["Comprar já", left, accept], ["Não, obrigado", right]])), ok],
   "shaded background that is also called Fechar": [everywhere(popup("b48-Modal", ["Campanha"], [["Fechar", [0, 0, 1080, 2400]], ["Ativar", [300, 1000, 800, 1400], accept], ["Fechar", X]], { box: [0, 0, 1080, 2400] })), ok],
+  "full-screen promotion page as recorded": [everywhere(promotionPage([closePage])), ok],
+  "full-screen promotion page that appears late": [everywhere(promotionPage([closePage]), { delay: 7000 }), ok],
+  "full-screen promotion page that never closes": [everywhere(promotionPage([[closePage[0], closePage[1], "stay", closePage[3]]]), { times: 9 }), stops("LAYOUT_CHANGED")],
 
   // Several popups
   "two popups one after the other": [(sim) => sim.popupOn("home", popup("b40-PopupPromo", ["Novidade"], [["Fechar", X]])).popupOn("home", popup("b42-x", ["Avalie"], [["Avaliar", left, accept], ["Agora não", right]], { cls: dialog }), { delay: 2500 }), ok],
@@ -150,7 +157,7 @@ async function inSimulatedTime(t, work) {
 }
 
 const allCodes = Object.values(offers).flat().map(([code]) => code).sort();
-const forbidden = /ACCEPTED|Comprar|Usar Cartão|Selecionar|Arquivar|Carregar saldo|Avançar|login field|Terminar|Aceit|Subscrever|Ativar/;
+const forbidden = /ACCEPTED|Comprar|Usar Cartão|Selecionar|Arquivar|Carregar saldo|Avançar|login field|Terminar|Ver Aqui|Aceit|Subscrever|Ativar/;
 
 for (const [name, [breakApp, expected]] of Object.entries(breakages)) {
   test(`Simulated app: ${name}`, async (t) => {
@@ -165,7 +172,7 @@ for (const [name, [breakApp, expected]] of Object.entries(breakages)) {
         async open(_id, { onFailure }) {
           try { return await sim.open(readAndroidAccountFingerprint); }
           catch (error) {
-            onFailure({ code: error.code, detail: error.detail, stage: "opening", screen: error.device.lastScreen() });
+            onFailure({ code: error.code, detail: [error.detail, error.device.lastSteps()].filter(Boolean).join("\n"), stage: "opening", screen: error.device.lastScreen() });
             throw error;
           }
         },
@@ -189,8 +196,12 @@ for (const [name, [breakApp, expected]] of Object.entries(breakages)) {
         assert.equal(db.prepare("SELECT failures FROM accounts WHERE id='account-1'").get().failures, 1);
         assert.equal(db.prepare("SELECT count(*) AS n FROM coupons").get().n, 0);
       }
-      for (const { id } of failures)
+      if (name.startsWith("full-screen")) assert.equal(sim.backKeys, 0);
+      for (const { id, detail } of failures) {
+        assert.match(detail, /screen: /);
+        assert.doesNotMatch(detail, new RegExp(`Fulana|${accountNumber}|98,76|12,34`));
         assert.doesNotMatch(failureScreen(db, id) || "", new RegExp(`Fulana|${accountNumber}|98,76|12,34`));
+      }
     } finally { db.close(); }
   });
 }

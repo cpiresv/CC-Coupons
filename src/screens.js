@@ -4,8 +4,8 @@ export const label = (node) => node.text || node["content-desc"] || "";
 export const visible = (node) => !node.hidden && !node["off-screen"];
 export const id = (node) => node["resource-id"] || "";
 export const clickable = (node) => !!node.interactions?.includes("CLICKABLE");
-// Icon fonts use private characters, and empty labels can hold a zero-width space.
-export const readable = (node) => label(node).replace(/[\u200b\ufeff\ue000-\uf8ff]/gu, "").trim();
+// Icon fonts use private characters, and empty labels can hold a zero-width space. A saved screen shows both as ▯.
+export const readable = (node) => label(node).replace(/[\u200b\ufeff\ue000-\uf8ff▯]/gu, "").trim();
 
 export function bounds(node) {
   const box = node?.bounds?.match(/^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$/)?.slice(1).map(Number);
@@ -63,6 +63,23 @@ function coversEnough(node, [width, height]) {
   return !box || (box[2] - box[0] >= width / 2 && box[3] - box[1] >= height / 10);
 }
 
+/** A full-screen campaign that the app opens over the current page. Its close control is named "fechar página". */
+function pageOnTop(nodes, size) {
+  const button = only(nodes.filter((n) => visible(n) && clickable(n) && /^fechar página$/i.test(readable(n)) && near("top-left")(n, size)));
+  if (!button) return null;
+  const parents = new Map(nodes.flatMap((n) => [...(n.content || []), ...(n.children || [])].map((child) => [child, n])));
+  const coversScreen = (node) => {
+    const box = bounds(node);
+    return !!box && box[2] - box[0] >= size[0] * .9 && box[3] - box[1] >= size[1] * .9;
+  };
+  let root = button;
+  while (root && !coversScreen(root)) root = parents.get(root);
+  if (!root || inside(root).some((n) => ownScreen.test(id(n)))) return null;
+  // Settings pages use the same control. Only a page that lies over another page is a popup.
+  const own = new Set(inside(root));
+  return nodes.some((n) => /-MainContent$/.test(id(n)) && visible(n) && coversScreen(n) && !own.has(n)) ? root : null;
+}
+
 /** Finds the popup on top of the app by its structure, not by its text. */
 export function findDialog(nodes, { onlyKnown = false } = {}) {
   const size = screenSize(nodes);
@@ -93,13 +110,14 @@ export function findDialog(nodes, { onlyKnown = false } = {}) {
     const dialog = describe(foreign, { foreign: true });
     if (["tap", "stop"].includes(dialogAction(dialog).kind)) return dialog;
   }
-  return roots.filter((dialog) => !dialog.empty).at(-1) || roots.at(-1) || null;
+  const page = pageOnTop(nodes, size);
+  return roots.filter((dialog) => !dialog.empty).at(-1) || (page && describe(page, { page: true })) || roots.at(-1) || null;
 }
 
 const word = (text) => text.toLowerCase().replace(/[.,;:!…]+/g, " ").replace(/\s+/g, " ").trim();
 const later = /^(?:agora não|mais tarde|talvez mais tarde|lembrar(?:-me)? mais tarde|não obrigad[oa]|ignorar|saltar|not now|(?:maybe )?later|remind me later|no thanks|skip)$/;
 const deny = /^(?:não permitir|don['’]t allow|deny)$/;
-const close = /^(?:fechar|close|dismiss|dispensar|x|×|✕|✖)(?: (?:o |a )?(?:avaliação|pop-?up|janela|anúncio|aviso|mensagem|modal|banner|promoção|window))?$/;
+const close = /^(?:fechar|close|dismiss|dispensar|x|×|✕|✖)(?: (?:o |a )?(?:avaliação|página|pop-?up|janela|anúncio|aviso|mensagem|modal|banner|promoção|window))?$/;
 const closeId = /(?:^|[-_:/])(?:btn_?)?(?:close|dismiss|fechar)(?:btn|button|popup|icon|link|modal)?_?\d*$/i;
 
 const accountText = /sessão (?:expirou|expirada|terminou|terminada|inválida)|(?:voltar? a )?iniciar sessão|captcha|não sou um robô|verificação de segurança|código de (?:verificação|segurança)|palavra-passe/i;
@@ -152,6 +170,7 @@ export function dialogAction(dialog) {
   if (updateText.test(text)) return stop("APP_UPDATE_REQUIRED", "the app asks for an update without another option");
   if (consent) return stop("APP_DECISION_REQUIRED", "the app asks for consent without a neutral option");
   if (dialog.foreign) return { kind: "ignore" };
+  if (dialog.page) return stop("LAYOUT_CHANGED", "the page on top has no safe close control");
   return { kind: "back", reason: "no close control" };
 }
 

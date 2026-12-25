@@ -1,5 +1,5 @@
 import { accounts } from "./config.js";
-import { clickable, findDialog, id, label, layoutNodes, readable } from "./screens.js";
+import { clickable, findDialog, id, label, layoutNodes, profileButton, readable, visible } from "./screens.js";
 
 const kept = 60;
 const uiWords = new Set(`a à ao aos as às com da das de do dos e é em esta este estas estes na nas no nos o os ou para pela pelo por que se sem ser só sua suas seu seus um uma
@@ -45,6 +45,14 @@ function safeText(node, inDialog, names) {
   return digits(text.replace(/\S+@\S+/g, "•••"))
     .replace(/(\b(?:olá|parabéns|bem-vind[oa]|car[oa]|sr\.?|sra\.?),?\s+)([\p{L}-]+)/giu, (all, start, word) => uiWords.has(word.toLowerCase()) ? all : `${start}•••`)
     .replace(/[\p{L}-]+/gu, (word) => hidden(word) ? "•••" : word).slice(0, 300);
+}
+
+/** A short name for a screen, without personal data: the app's own titles and the popup on top. */
+export function screenName(nodes) {
+  const dialog = findDialog(nodes);
+  const titles = nodes.filter((n) => visible(n) && /-Title$/.test(id(n))).map((n) => safeText(n, false, new Set()));
+  return [...new Set([profileButton(nodes) && "home", ...titles,
+    dialog && !dialog.empty && `popup ${id(dialog.root) || "page"}`])].filter(Boolean).join(" + ").slice(0, 120) || "unknown";
 }
 
 /** Copies a screen tree in the reader's own format, without personal data, so that the simulator can replay it. */

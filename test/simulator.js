@@ -87,6 +87,7 @@ export class Simulator {
   page() {
     if (Date.now() < this.loadingUntil) return [el("reactContainer", "", full)];
     if (this.screen === "home") return [
+      el("b4-MainContent", "", full),
       el("AppHeader", "", [0, 154, width, 283], { children: [el("UserAvatar_Homepage", "", [879, 154, 1008, 283], {
         on: () => this.go("profile"), children: [el(null, "Perfil", [879, 154, 1008, 283], { on: () => this.go("profile"), cls: "android.widget.Button" })] })] }),
       el("Welcome", "", [0, 333, width, 577], { children: [el("TooltipBalance", "", [63, 333, 1018, 577], { children: [

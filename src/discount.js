@@ -1,13 +1,34 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
-import { dataDir, root, prepareData } from "./config.js";
+import { dataDir, prepareData } from "./config.js";
 import { CheckError } from "./extraction.js";
+import { readImage } from "./image-text.js";
+import { label } from "./screens.js";
 
-const execute = promisify(execFile);
+const imageLabels = (nodes) => nodes.filter((n) => /-(?:Image|VoucherCode)$/.test(n["resource-id"] || "")).map(label).join("\n");
 
-export async function readAndroidDiscount(device, nodes) {
+function failureReason({ cause }) {
+  if (!cause) return "image not on the screen";
+  return cause.reason || (cause.code === "DISCOUNT_UNCONFIRMED" ? "no match with the label" : "no picture");
+}
+
+/** Reads the discount from the coupon's image. An unclear image gets a new picture and another try, up to `tries`. */
+export async function readAndroidDiscount(device, nodes, { tries = 3, wait = 3000 } = {}) {
+  const coupon = imageLabels(nodes);
+  const reasons = [];
+  for (let attempt = 1; ; attempt++) {
+    try { return await readDiscountOnce(device, nodes, attempt > 1); }
+    catch (error) {
+      reasons.push(failureReason(error));
+      if (attempt >= tries) throw Object.assign(error, { detail: `discount image: ${reasons.join(", ")}` });
+    }
+    await new Promise((resolve) => setTimeout(resolve, wait));
+    // The wait also closes a popup that covers the image. The same coupon must still be open.
+    if (device.waitFor) nodes = await device.waitFor((ns) => imageLabels(ns) === coupon, { timeout: 15000 });
+  }
+}
+
+async function readDiscountOnce(device, nodes, cpu) {
   const images = nodes.filter(n => n["resource-id"]?.endsWith("-Image"));
   const image = images.length === 1 && images[0];
   const expected = (image?.text || image?.["content-desc"] || "").match(/^Desconto (\d+(?:[.,]\d+)?) em Cartão na marca .+$/iu)?.[1];
@@ -22,8 +43,8 @@ export async function readAndroidDiscount(device, nodes) {
   try {
     const filename = path.join(directory, "screen.png");
     await writeFile(filename, await device.capture(), { mode: 0o600 });
-    const { stdout } = await execute("/usr/bin/swift", [path.join(root, "src/read-discount.swift"), filename, ...region.map(String), ...screen.slice(2).map(String)], { timeout: 45000, maxBuffer: 4096 });
-    const amount = JSON.parse(stdout).discount?.match(/^(\d+(?:[.,]\d+)?)\s*(%|€)$/u);
+    const { discount } = await readImage("read-discount.swift", [filename, ...region, ...screen.slice(2)], { cpu });
+    const amount = discount?.match(/^(\d+(?:[.,]\d+)?)\s*(%|€)$/u);
     if (!amount || !Number.isFinite(Number(expected.replace(",", "."))) ||
         Number(amount[1].replace(",", ".")) !== Number(expected.replace(",", "."))) throw new CheckError("DISCOUNT_UNCONFIRMED");
     return amount[1].replace(".", ",") + (amount[2] === "%" ? "%" : " €");

@@ -14,7 +14,7 @@ import {
   accountNumber, backControl, bounds as boxOf, center, clickable, couponLinks, couponsTab, dialogAction, findDialog,
   label, layoutNodes, noCoupons, profileButton, signedOut, storeTabs, termsScreen, visible,
 } from "./screens.js";
-import { captureScreen, personalWords } from "./failures.js";
+import { captureScreen, personalWords, screenName } from "./failures.js";
 
 export { layoutNodes };
 
@@ -546,18 +546,23 @@ export async function readWithAdventCalendar(device, readAccount, { onReward = (
 export function androidDevice({ adb, android, readLayout, capture, activeUser, serial, dismissChristmasPromotion }) {
   const userArgs = ["--user", activeUser.id];
   const names = new Set();
-  let lastTree;
+  let lastTree, lastName;
+  // The last steps before a failure, with control IDs and screen names only.
+  const steps = [];
+  const note = (text) => { steps.push([Date.now(), text]); if (steps.length > 25) steps.shift(); };
   const tapPoint = (point) => adb(["shell", "input", "touchscreen", "tap", ...point.map(String)]);
   const device = {
     source: "android", capture, dismissChristmasPromotion,
     async restartApp() {
       await activeUser.assertCurrent();
+      note("start app");
       await adb(["shell", "am", "force-stop", ...userArgs, app]);
       await activeUser.assertCurrent();
       await adb(["shell", "am", "start", ...userArgs, "-n", activity]);
     },
     async back() {
       await activeUser.assertCurrent();
+      note("back key");
       await adb(["shell", "input", "keyevent", "KEYCODE_BACK"]);
     },
     async read() {
@@ -567,17 +572,22 @@ export function androidDevice({ adb, android, readLayout, capture, activeUser, s
       const nodes = layoutNodes(tree);
       lastTree = tree;
       for (const name of personalWords(nodes)) names.add(name);
+      const name = screenName(nodes);
+      if (name !== lastName) note(`screen: ${lastName = name}`);
       return nodes;
     },
     onPopup: (event) => console.log(JSON.stringify({ event: "popup_closed", user: activeUser.id, ...event })),
     /** The last screen the reader saw, without personal data. */
     lastScreen: () => lastTree && captureScreen(lastTree, names),
+    lastSteps: () => steps.map(([at, text]) => `-${Math.round((Date.now() - at) / 1000)}s ${text}`).join("\n"),
+    note,
     appVersion: async () => (await adb(["shell", "dumpsys", "package", app])).match(/versionName=(\S+)/)?.[1] || null,
     waitFor: (predicate, options) => waitForAndroid(device, predicate, options),
     async tap(node, nodes) {
       await activeUser.assertCurrent();
       // Close buttons often have no ID, so the closer's own choice is tapped by its position.
       const dialog = node && nodes && findDialog(nodes);
+      note(`tap ${(node?.["resource-id"] || "control without ID").replace(/\d{6,}/g, "0")}`);
       if (dialog && dialogAction(dialog).node === node) return tapPoint(center(node));
       if (node && !node["resource-id"] && clickable(node) && visible(node) && boxOf(node)) return tapPoint(center(node));
       if (!node || !/^[\w:/-]+$/.test(node["resource-id"] || "")) throw new CheckError("LAYOUT_CHANGED");
@@ -713,6 +723,7 @@ export async function openAndroid(accountId, { headed = false, sharedUsers, onFa
         } catch { return false; }
         if (!point) return false;
         await activeUser.assertCurrent();
+        device.note("tap close button found in the picture");
         await adb(["shell", "input", "touchscreen", "tap", ...point.map(String)]);
         return true;
       },
@@ -739,14 +750,17 @@ export async function openAndroid(accountId, { headed = false, sharedUsers, onFa
 }
 
 async function recordAndroidError(accountId, device, error, suffix, step, onFailure) {
-  // The text history has no personal data. The screenshot does, so only the last one stays in the private folder.
+  // The text history has no personal data. The screenshot does, so only the last two stay in the private folder.
   onFailure?.({
-    code: error.code ?? error.name, detail: error.detail ?? null, stage: step.stage,
+    code: error.code ?? error.name, detail: [error.detail, device.lastSteps?.()].filter(Boolean).join("\n") || null, stage: step.stage,
     step: [step.brand, step.total && `${step.read}/${step.total}`].filter(Boolean).join(" ") || null,
     appVersion: await device.appVersion?.().catch(() => null) ?? null,
     screen: device.lastScreen?.() ?? null,
   });
   const filename = path.join(dataDir, "android", `${accountId}-last-${suffix}`);
+  // A second try fails on its own. Keep the evidence of the first one.
+  for (const type of ["json", "png"])
+    await rename(`${filename}.${type}`, path.join(dataDir, "android", `${accountId}-previous-${suffix}.${type}`)).catch(() => {});
   await writeFile(`${filename}.json`, JSON.stringify({
     at: new Date().toISOString(),
     code: error.code ?? error.name,

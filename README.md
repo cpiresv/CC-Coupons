@@ -94,7 +94,7 @@ Daily and manual checks also read each account's spendable balance from the offi
 
 **Histórico → Alterações de saldo** shows the detected increases and decreases, the previous and new balances, and the check time. Each account starts from its last saved balance or its first confirmed reading. Only changes between successful readings are recorded. The dashboard shows the latest 200 balance changes, and SQLite retains the full history.
 
-**Histórico → Falhas das verificações** lists the last 60 failures: time, account, reason, step, app version, and whether the second try worked. **Ver ecrã guardado** shows the outline of the screen at that moment. Names, numbers, addresses, form fields and amounts are removed before the screen is saved in SQLite (`check_failures`).
+**Histórico → Falhas das verificações** lists the last 60 failures: time, account, reason, step, app version, and whether the second try worked. **Ver ecrã guardado** shows the outline of the screen at that moment. Names, numbers, addresses, form fields and amounts are removed before the screen is saved in SQLite (`check_failures`). The `detail` column also holds the last 25 steps (taps by control ID, screen names, app starts) and the result of each image try.
 
 The line above the accounts shows the result of the day. If an account has no good reading today, it names the account, the reason, and what to do.
 
@@ -157,7 +157,7 @@ In dedicated mode, create the fourth device from the table above and install the
 
 While waiting for a screen, temporary reader timeouts and missing layout roots retry within the readiness deadline without rebooting the device. The `CECE001` and `OEAE001` dialogs and the “Ocorreu um erro!” and “Sem ligação à internet” offline screens share a limit of two “Tentar Novamente” attempts within that deadline. Persistent failures still use the bounded account retry policy.
 
-The reader recognises a popup by its structure (a dialog window or an overlay above the screen), not by its text alone. It closes a popup only with a safe control: a close button, “Agora não” or a similar refusal, or one press of Back when the popup has no control. It never accepts, buys, subscribes, activates, signs out or gives consent, and it never selects stars in the rating popup. A popup that asks for a decision (new terms, a consent, a forced update) stops the check of that account with `APP_DECISION_REQUIRED` or `APP_UPDATE_REQUIRED`. Each popup is closed at most twice, and each wait closes at most four popups.
+The reader recognises a popup by its structure (a dialog window or an overlay above the screen), not by its text alone. It closes a popup only with a safe control: a close button, “Agora não” or a similar refusal, or one press of Back when the popup has no control. It never accepts, buys, subscribes, activates, signs out or gives consent, and it never selects stars in the rating popup. A popup that asks for a decision (new terms, a consent, a forced update) stops the check of that account with `APP_DECISION_REQUIRED` or `APP_UPDATE_REQUIRED`. Each popup is closed at most twice, and each wait closes at most four popups. A full-screen page over another page, with a “fechar página” button at the top left, counts as a popup too. The reader closes it only with that button, never with Back.
 
 Coupon, balance and account screens are recognised by several signs. The observed control identifier is used first. If it is missing, two of three other signs must agree (label, position, type). A screen that does not reach this level is still an error; the reader does not guess.
 
@@ -165,7 +165,7 @@ The reader also closes the exclusive-coupon announcement before verifying the ac
 
 From December 1 through 24, 2026, each manual or scheduled Android refresh checks for that account’s Advent gift. It opens the calendar from the popup or the home banner, taps the door for the current Lisbon date, and waits for the app to show the reward. If the reward display stalls, the refresh logs it as unconfirmed and reopens the app. It reads the balance and coupons once Home is ready. Once claimed, the app removes the gift banner for that day.
 
-The observed in-app update screen receives one bounded five-minute extension before a retryable timeout. Balance recognition waits up to 90 seconds for the amount after the home screen loads and rechecks the screen between attempts. If a coupon's accessibility label omits the discount unit, the reader verifies that coupon's image. It requires confident text recognition or a strict match to verified artwork, including the unit region, and checks the result against the accessible number. Unconfirmed discounts preserve the previous snapshot. The bundled Wells €30 and 15% references come from the official images already listed in `src/extraction.js`; their stylized units are not reliably recognized as text.
+The observed in-app update screen receives one bounded five-minute extension before a retryable timeout. Balance recognition waits up to 90 seconds for the amount after the home screen loads and rechecks the screen between attempts. If a coupon's accessibility label omits the discount unit, the reader verifies that coupon's image. It requires confident text recognition or a strict match to verified artwork, including the unit region, and checks the result against the accessible number. An unclear discount image gets a new picture and another try after three seconds, at most three tries in total. Repeated reads of a discount or a balance run on the processor only, because the Neural Engine can stall. Unconfirmed discounts preserve the previous snapshot. The bundled Wells €30 and 15% references come from the official images already listed in `src/extraction.js`; their stylized units are not reliably recognized as text.
 
 The app does not expose image URLs in its accessibility tree. The dashboard shows the discount text and coupon conditions without an invented image. Activation and usage remain unknown; the collector never selects, activates, archives, or redeems coupons.
 
@@ -267,7 +267,7 @@ Everything private lives under `data/`, ignored by Git. `.env`, build output, br
 - `data/coupons.sqlite`: accounts, snapshots, events, notification outbox, and scheduler state.
 - `data/checks.log`: timestamps, account IDs, safe status codes, counts, and collection source (`android` for the configured accounts).
 - `data/debug/`: failure screenshots, with headers, account sidebar, form fields, and login frames masked. At most 20 generated failure screenshots are retained. Treat all screenshots as private.
-- `data/android/`: private emulator storage and logs. The `account-N-last-error` and `account-N-last-balance-error` files retain separate diagnostics for coupon and balance failures. The PNGs may contain account information. The JSON files record the time, error code, and stack. Temporary accessibility captures are removed after each check.
+- `data/android/`: private emulator storage and logs. The `account-N-last-error` and `account-N-last-balance-error` files retain separate diagnostics for coupon and balance failures. The `account-N-previous-…` files keep the failure before that one, for example the first of two tries. The PNGs may contain account information. The JSON files record the time, error code, and stack. Temporary accessibility captures are removed after each check.
 - `data/launchd.log` and `data/launchd-error.log`: scheduled process output.
 
 If the portal changes, keep the previous database, inspect the authenticated page, and update the extractor and its tests. A failed check never confirms an empty inventory.
@@ -283,7 +283,7 @@ npm test
 npm run build
 ```
 
-Tests cover date parsing/DST, expiry boundaries, observed markup in a real headless Chrome instance, failed extraction preservation, account separation, history, deduplication, process locks, Telegram delivery outcomes, the schedule gate, local API request checks, Android detail parsing and complete-store collection, and mobile store selection across coupon, comparison, and history views. `test/simulator.test.js` replays invented app screens with 66 breakages (unknown popups, moved or renamed controls, slow screens, lost sessions) through the real check. Dashboard tests use synthetic offers. Telegram tests use a fake transport and do not contact recipients.
+Tests cover date parsing/DST, expiry boundaries, observed markup in a real headless Chrome instance, failed extraction preservation, account separation, history, deduplication, process locks, Telegram delivery outcomes, the schedule gate, local API request checks, Android detail parsing and complete-store collection, and mobile store selection across coupon, comparison, and history views. `test/simulator.test.js` replays invented app screens with 69 breakages (unknown popups, moved or renamed controls, slow screens, lost sessions) through the real check. Dashboard tests use synthetic offers. Telegram tests use a fake transport and do not contact recipients.
 
 PWA tests build the production app and restart a persistent headless browser offline. They verify installability, icon sizes, saved coupon details, account comparison, disabled checks, and recovery without replayed requests. Update tests cover migration from an older cached app, two open tabs, automatic foreground checks, preserved cookies and local storage, failed downloads, and offline recovery. Offline unit tests cover expired coupons, stale running state, unavailable storage, corrupt snapshots, and access denials. These checks do not prove installation on a physical iPhone.
 
@@ -293,6 +293,7 @@ The live check establishes current portal access, not permanent authentication. 
 
 - `src/auth.js`: independent profiles, interactive login, scoped Chrome import, screenshots.
 - `src/android.js`: dedicated emulator lifecycle, manual app login, and accessibility-based coupon collection.
+- `src/image-text.js`: runs the Swift image readers with a time limit.
 - `src/screens.js`: recognition of app screens and popups, and the choice of a safe close control.
 - `src/failures.js`: failure history and removal of personal data from saved screens.
 - `src/status.js`: result of the day for each account, shared with the dashboard.
