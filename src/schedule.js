@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { root, dataDir, prepareData } from "./config.js";
 import { lisbonParts, localDay } from "./dates.js";
 import { openStore } from "./storage.js";
-import { runChecks } from "./monitor.js";
+import { log, runChecks } from "./monitor.js";
 
 export const label = "local.cc-coupons.daily";
 function dailyTime(time = process.env.DAILY_CHECK_TIME || "09:00") {
@@ -49,8 +49,25 @@ export function plist(time) {
 <key>StandardErrorPath</key><string>${xml(path.join(dataDir, "launchd-error.log"))}</string>
 </dict></plist>\n`;
 }
-export async function runScheduledChecks(db) {
+const quietMac = () => Math.max(...os.loadavg().slice(0, 2)) <= os.cpus().length;
+
+// On an overloaded Mac the emulator and the text recognition fail. Waiting is better, but at most two hours after the daily time.
+async function waitForQuietMac(quiet) {
+  const [hour, minute] = dailyTime().split(":").map(Number);
+  let logged = false;
+  while (!quiet()) {
+    const now = lisbonParts();
+    const late = Number(now.hour) * 60 + Number(now.minute) - (hour * 60 + minute);
+    if (late < 0 || late >= 120) return;
+    if (!logged) await log("check_waiting", undefined, "MAC_BUSY");
+    logged = true;
+    await new Promise(resolve => setTimeout(resolve, 120_000));
+  }
+}
+export async function runScheduledChecks(db, { quiet = quietMac } = {}) {
   const scheduledDay = localDay();
+  if (db.prepare("SELECT value FROM metadata WHERE key='scheduled_day'").get()?.value >= scheduledDay) return [];
+  await waitForQuietMac(quiet);
   for (let retries = 0; ; retries++) {
     try {
       return await runChecks(db, "all", { scheduledDay });

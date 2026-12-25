@@ -10,7 +10,8 @@ test("The day's status separates read, not due, missed, failed and never signed 
   assert.deepEqual(dayStatus(read, at("12:00")), { state: "read", readToday: true, balance: "ok" });
   assert.equal(dayStatus(account(), at("08:00")).state, "waiting");
   assert.equal(dayStatus(account(), at("09:40")).state, "waiting", "the daily check is still working");
-  assert.equal(dayStatus(account(), at("10:30")).state, "missed");
+  assert.equal(dayStatus(account(), at("11:30")).state, "waiting", "the check can wait for a quiet Mac");
+  assert.equal(dayStatus(account(), at("12:30")).state, "missed");
   assert.equal(dayStatus(account({ auth: "missing", last_success: null }), at("12:00")).state, "setup");
   const failed = dayStatus(account({ ...read, error: "LAYOUT_CHANGED" }), at("12:00"));
   assert.equal(failed.state, "failed");

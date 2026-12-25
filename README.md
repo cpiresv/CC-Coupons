@@ -223,7 +223,7 @@ npm run schedule -- uninstall
 
 Set `DAILY_CHECK_TIME=09:00` in `.env` and run `npm run schedule -- install` to set the daily trigger. macOS uses the Mac's local clock for the trigger. The app uses Lisbon time for the daily guard, which matches the Mac's Madeira time zone.
 
-The LaunchAgent is `local.cc-coupons.daily`. Its calendar trigger fires at the configured time and catches up when the Mac wakes from sleep. The agent also checks at login and skips any day it already attempted. If another operation holds the lock, the scheduler retries once a minute for up to 15 minutes.
+The LaunchAgent is `local.cc-coupons.daily`. Its calendar trigger fires at the configured time and catches up when the Mac wakes from sleep. The agent also checks at login and skips any day it already attempted. While the Mac is overloaded (more waiting work than processor cores, over one or five minutes), the scheduled check looks again every two minutes and starts at the latest two hours after the configured time. Manual checks start at once. If another operation holds the lock, the scheduler retries once a minute for up to 15 minutes.
 
 Checks that fail consume that day's scheduled attempt. The monitor retries transient failures inside the check, preserves previous data, and sends a repeated-failure alert after three failed checks. Manual checks remain available.
 

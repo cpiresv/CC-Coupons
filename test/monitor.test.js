@@ -196,7 +196,7 @@ test("the scheduled check retries a busy lock and still runs only once per day",
   checkAndroid = async id => { started.push(id); return [coupon]; };
   flushNotifications = async () => {};
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const run = runScheduledChecks(db);
+  const run = runScheduledChecks(db, { quiet: () => true });
   run.catch(() => {});
   try {
     await new Promise(setImmediate);
@@ -300,4 +300,31 @@ test("One notice names the accounts that were not read, what is missing and the 
     await runChecks(db);
     assert.equal(notices().length, 1);
   } finally { db.close(); }
+});
+
+test("the scheduled check waits for a quiet Mac, but at most until two hours after its time", async (t) => {
+  flushNotifications = async () => {};
+  const waitUntil = async (calmAt) => {
+    const db = openStore(":memory:");
+    let startedAt;
+    checkAndroid = async () => { startedAt ??= new Date().toISOString().slice(11, 16); return [coupon]; };
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.parse("2026-12-26T09:00:00Z") });
+    try {
+      let finished = false;
+      const run = runScheduledChecks(db, { quiet: () => new Date().toISOString().slice(11, 16) >= calmAt }).finally(() => { finished = true; });
+      while (!finished) {
+        t.mock.timers.tick(60_000);
+        // Real time for the log file, because the timers are simulated.
+        for (const from = performance.now(); performance.now() - from < 3;) await new Promise(setImmediate);
+      }
+      assert.equal((await run).length, 3);
+      // A day that was already checked does not wait.
+      assert.deepEqual(await runScheduledChecks(db, { quiet: () => assert.fail("asked again") }), []);
+      return startedAt;
+    } finally { t.mock.timers.reset(); db.close(); }
+  };
+  const before = await waitUntil("09:30");
+  assert.ok(before >= "09:30" && before <= "09:33", before);
+  const latest = await waitUntil("23:00");
+  assert.ok(latest >= "11:00" && latest <= "11:03", latest);
 });
