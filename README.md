@@ -141,7 +141,7 @@ npm run check -- account-3   # Refreshes the dashboard and dispatches notificati
 
 Dashboard, CLI, and scheduled checks process the selected accounts one at a time. Each check closes the emulator it started before moving to the next account. The operation lock covers the full run, and notifications are sent after all selected accounts finish.
 
-The monitor uses host graphics (`-gpu host`) when an X display is reachable (`DISPLAY`, such as the desktop's XWayland). Host graphics need that display even for hidden emulators. Without one, for example when systemd starts a service before the desktop session, the emulator renders with SwiftShader (`-gpu swiftshader_indirect`), which uses more CPU.
+The monitor uses host graphics (`-gpu host`) when an X display is reachable (`DISPLAY`, such as the desktop's XWayland). Host graphics need that display even for hidden emulators. The monitor looks for the display each time it starts an emulator: first in its own environment, then in the one the desktop session gives to systemd. A server that started at boot, before the desktop session, therefore still finds it. Without a display, for example before login, the emulator renders with SwiftShader (`-gpu swiftshader_indirect`), which uses more CPU and can crash the emulator.
 
 In dedicated mode, checks can reuse an open device and leave it running. Shared mode requires a closed emulator at the start of each operation. The collector checks the device identity before accessing the app.
 

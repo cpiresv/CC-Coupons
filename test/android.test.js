@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { androidAccountFingerprint, androidTarget, collectAndroidCoupons, couponBackPoint, couponNavigationSwipe, couponTapRange, emulatorGpu, layoutNodes, parseAndroidCoupon, readAndroidAccountFingerprint, selectAndroidUser, waitForAndroid } from "../src/android.js";
+import { androidAccountFingerprint, androidTarget, collectAndroidCoupons, couponBackPoint, couponNavigationSwipe, couponTapRange, emulatorDisplay, layoutNodes, parseAndroidCoupon, readAndroidAccountFingerprint, selectAndroidUser, waitForAndroid } from "../src/android.js";
 import { readImage } from "../src/image-text.js";
 import { openStore, saveSnapshot, dashboardData } from "../src/storage.js";
 import { CheckError } from "../src/extraction.js";
@@ -597,10 +597,19 @@ test("Coupon navigation resumes after dismissing the Christmas promotion", async
   assert.equal(dismissals, 1);
 });
 
-test("The emulator uses the host GPU only with a reachable X display", () => {
-  assert.equal(emulatorGpu(""), "swiftshader_indirect");
-  assert.equal(emulatorGpu(":987"), "swiftshader_indirect");
-  assert.equal(emulatorGpu("remote:0"), "swiftshader_indirect");
+test("The emulator uses the host GPU only with a reachable X display", async () => {
+  const exists = (file) => file === "/tmp/.X11-unix/X0";
+  const without = async () => "LANG=pt_PT.UTF-8\n";
+  assert.equal(await emulatorDisplay({ own: ":0", session: () => assert.fail("its own display is enough"), exists }), ":0");
+  for (const own of ["", ":987", "remote:0"])
+    assert.equal(await emulatorDisplay({ own, session: without, exists }), null);
+  assert.equal(await emulatorDisplay({ own: "", session: async () => { throw Error("no systemd"); }, exists }), null);
+});
+
+test("A server started before the desktop session finds the display that the session published later", async () => {
+  const session = async () => "LANG=pt_PT.UTF-8\nWAYLAND_DISPLAY=wayland-1\nDISPLAY=:0\n";
+  assert.equal(await emulatorDisplay({ own: "", session, exists: () => true }), ":0");
+  assert.equal(await emulatorDisplay({ own: "", session, exists: () => false }), null);
 });
 
 test("The Christmas promotion detector locates the X and ignores coupon artwork", async () => {

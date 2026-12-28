@@ -29,10 +29,20 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const output = (error) => `${error.cause?.stderr ?? ""}\n${error.cause?.stdout ?? ""}`;
 const missingTarget = (error) => error.code === "ANDROID_UNAVAILABLE" && /No matching elements/.test(output(error));
 
-// The host GPU needs an X display. A service started before the desktop session has none and renders in software.
-export function emulatorGpu(display = process.env.DISPLAY) {
-  const number = display?.match(/^:(\d+)(?:\.\d+)?$/)?.[1];
-  return number && existsSync(`/tmp/.X11-unix/X${number}`) ? "host" : "swiftshader_indirect";
+const sessionEnvironment = async () => (await execute("systemctl", ["--user", "show-environment"], { timeout: 5000 })).stdout;
+
+/**
+ * The X display that the emulator needs for the host GPU, or null for software rendering, which can crash the emulator.
+ * At boot the server starts before the desktop session, so its own environment can lack a display that exists by now.
+ */
+export async function emulatorDisplay({ own = process.env.DISPLAY, session = sessionEnvironment, exists = existsSync } = {}) {
+  const reachable = (display) => {
+    const number = display?.match(/^:(\d+)(?:\.\d+)?$/)?.[1];
+    return !!number && exists(`/tmp/.X11-unix/X${number}`);
+  };
+  if (reachable(own)) return own;
+  const published = (await session().catch(() => "")).match(/^DISPLAY=(.+)$/m)?.[1];
+  return reachable(published) ? published : null;
 }
 
 export function androidTarget(accountId, sharedUsers = process.env.ANDROID_SHARED_USERS) {
@@ -746,10 +756,11 @@ export async function openAndroid(accountId, { headed = false, sharedUsers, onFa
     const isOpen = await isListed();
     if (isOpen && (headed || user)) throw new CheckError("ANDROID_DEVICE_BUSY");
     if (!isOpen) {
+      const display = await emulatorDisplay();
       const log = await open(path.join(directory, `${accountId}-emulator.log`), "a", 0o600);
       try {
         // Separate virtual networks avoid shared Wi-Fi conflicts between accounts.
-        child = spawn(emulator, ["-avd", avd, "-port", port, "-gpu", emulatorGpu(), "-feature", "-WiFiPacketStream", "-no-metrics", "-crash-report-mode", "never", "-no-snapshot", ...(!headed ? ["-no-window"] : []), "-no-audio", "-no-boot-anim", "-camera-back", "none", "-camera-front", "none", "-timezone", "Europe/Lisbon"], { env, stdio: ["ignore", log.fd, log.fd] });
+        child = spawn(emulator, ["-avd", avd, "-port", port, "-gpu", display ? "host" : "swiftshader_indirect", "-feature", "-WiFiPacketStream", "-no-metrics", "-crash-report-mode", "never", "-no-snapshot", ...(!headed ? ["-no-window"] : []), "-no-audio", "-no-boot-anim", "-camera-back", "none", "-camera-front", "none", "-timezone", "Europe/Lisbon"], { env: { ...env, ...(display && { DISPLAY: display }) }, stdio: ["ignore", log.fd, log.fd] });
         await new Promise((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });
         owned = true;
       } finally { await log.close(); }
