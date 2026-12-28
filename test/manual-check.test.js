@@ -91,7 +91,7 @@ test("Manual refresh recovers a lost acknowledgement, offline status, page reloa
     browser = await chromium.launch({ channel: "chrome", headless: true });
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     page.setDefaultTimeout(8000);
-    let starts = 0, disconnected = false;
+    let starts = 0, reads = 0, disconnected = false;
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     const state = { accounts: [
@@ -99,8 +99,10 @@ test("Manual refresh recovers a lost acknowledgement, offline status, page reloa
       { id: "account-2", name: "Outra conta", auth: "ready", source: "android" },
     ],
       coupons: [], events: [], notifications: [], running: false, manualCheck: null, dailyTime: "09:00" };
-    await page.route("**/api/state", route => disconnected ? route.abort("failed")
-      : route.fulfill({ json: { ...state, serverNow: Date.now() } }));
+    await page.route("**/api/state", route => {
+      reads++;
+      return disconnected ? route.abort("failed") : route.fulfill({ json: { ...state, serverNow: Date.now() } });
+    });
     await page.route("**/api/check", route => {
       assert.equal(route.request().headers().prefer, "respond-async");
       starts++;
@@ -112,7 +114,15 @@ test("Manual refresh recovers a lost acknowledgement, offline status, page reloa
       return starts === 1 ? route.abort("failed")
         : route.fulfill({ status: 202, json: { check: state.manualCheck, serverNow: Date.now() } });
     });
-    const refreshState = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    // The dashboard ignores a refresh while it still loads an earlier state, so ask until a new load starts.
+    const refreshState = async () => {
+      const before = reads;
+      for (let attempt = 0; attempt < 80 && reads === before; attempt++) {
+        await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+        await page.waitForTimeout(100);
+      }
+      assert.ok(reads > before, "The dashboard did not load its state again");
+    };
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}`);
     await page.getByRole("button", { name: "Verificar cupões", exact: true }).click();
     await page.getByText(/Ligação interrompida.*estado da verificação/).waitFor();

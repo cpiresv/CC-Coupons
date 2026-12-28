@@ -307,7 +307,8 @@ test("Card activation shows a confirmed per-account timer across reload, sleep, 
       accounts: [1, 2, 3].map(id => ({ id: `account-${id}`, name: `Conta ${id}`, auth: "ready", source: "android", card: null })),
       coupons: [], events: [], notifications: [], running: false,
     };
-    await page.clock.install({ time: new Date(serverNow + 120000) });
+    // The clock runs until it is paused, so it must start before that moment.
+    await page.clock.install({ time: new Date(serverNow) });
     await page.clock.pauseAt(new Date(serverNow + 120000));
     await page.route("**/api/state", route => offline ? route.abort() : route.fulfill({ json: { ...state, serverNow } }));
     await page.route("**/api/cards/*/activate", async route => {
@@ -479,7 +480,8 @@ test("The dashboard says which account was not read today, what to do, and shows
       await page.screenshot({ path: `${process.env.PICTURES}/20-coupon-check-phone.png` });
     }
     await page.setViewportSize({ width: 320, height: 800 });
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    // The layout can need a moment after the resize.
+    await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth);
 
     state.accounts = state.accounts.map((account) => ({ ...account, ...read }));
     state.serverNow += 1000;
