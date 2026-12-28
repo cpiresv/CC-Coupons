@@ -47,7 +47,8 @@ export function popup(resourceId, texts, buttons, { cls, box = [52, 401, 1026, 1
 export class Simulator {
   constructor() {
     Object.assign(this, { screen: "home", store: 0, index: 0, scroll: 0, row: 0, popups: [], launches: 0, pressed: [], backKeys: 0,
-      session: true, loadingUntil: 0, events: [], change: (tree) => tree, brokenLaunches: Infinity, tapLog: [] });
+      session: true, loadingUntil: 0, events: [], change: (tree) => tree, brokenLaunches: Infinity, tapLog: [],
+      swipes: 0, swipeStep: () => 1, order: (i) => i });
   }
 
   /** Applies a change to every tree. `launches` limits it to the first app starts. */
@@ -116,7 +117,7 @@ export class Simulator {
             const y = 669 + i * 459 - this.scroll;
             return el(`l3-16_${i}-cupons`, "", [63, y, 1018, y + 420], { children: [
               el(null, `Desconto ${amount} em Cartão na marca ${brand}${text}`, [301, y + 94, 976, y + 283], { cls: "android.widget.Button" }),
-              el(`l3-16_${i}-seeDetail`, "Saiba mais", [301, y + 310, 892, y + 381], { on: () => { this.index = i; this.go("detail"); } }),
+              el(`l3-16_${i}-seeDetail`, "Saiba mais", [301, y + 310, 892, y + 381], { on: () => { this.index = this.order(i, list.length); this.opened = (this.opened ?? 0) + 1; this.go("detail"); } }),
               el(`l3-16_${i}-Unmarked`, "Selecionar cupão", [921, y + 30, 987, y + 96], { on: () => this.pressed.push("Selecionar cupão") }),
             ] });
           }) }),
@@ -183,6 +184,13 @@ export class Simulator {
     } else if (command.startsWith("input touchscreen tap ")) this.touch(...args.slice(-2).map(Number));
     else if (command.startsWith("input touchscreen swipe ")) {
       const [x1, y1, x2, y2] = args.slice(4, 8).map(Number);
+      if (this.screen === "detail") {
+        // Like the real carousel: one coupon per swipe, and it stops at both ends.
+        if (y1 !== y2 || this.popups.some((item) => Date.now() >= item.from) || Date.now() < this.loadingUntil) return "";
+        this.swipes++;
+        this.index = Math.max(0, Math.min(offers[stores[this.store]].length - 1, this.index + this.swipeStep(this.swipes) * Math.sign(x1 - x2)));
+        return "";
+      }
       this.scroll = Math.max(0, Math.min(2000, this.scroll + y1 - y2));
       this.row = Math.max(0, Math.min(400, this.row + x1 - x2));
     } else if (command.startsWith("dumpsys")) return "    versionName=9.9.9\n";
