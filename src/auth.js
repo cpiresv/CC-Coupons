@@ -16,7 +16,17 @@ export async function openProfile(id, { headed = false } = {}) {
   selectAccounts(id);
   prepareData();
   const dir = path.join(dataDir, "profiles", id);
-  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await mkdir(path.join(dir, "Default"), { recursive: true, mode: 0o700 });
+  // Chrome on Linux keeps session cookies across restarts only with "Continue where you left off".
+  const preferences = path.join(dir, "Default", "Preferences");
+  const settings = JSON.parse(await readFile(preferences, "utf8").catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+    return "{}";
+  }));
+  if (settings.session?.restore_on_startup !== 1) {
+    settings.session = { ...settings.session, restore_on_startup: 1 };
+    await writeFile(preferences, JSON.stringify(settings), { mode: 0o600 });
+  }
   const context = await chromium.launchPersistentContext(dir, {
     channel: process.env.BROWSER_CHANNEL || "chrome",
     headless: !headed,
