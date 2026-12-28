@@ -25,8 +25,9 @@ const activity = `${app}/.MainActivity`;
 const dedicatedPorts = { "account-1": 5558, "account-2": 5560, "account-3": 5556, "account-4": 5562 };
 const identitiesPath = path.join(dataDir, "android", "account-identities.json");
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const missingTarget = (error) => error.code === "ANDROID_UNAVAILABLE" &&
-  /No matching elements/.test(error.cause?.stderr || "");
+// The android command reports some failures on stdout, others on stderr.
+const output = (error) => `${error.cause?.stderr ?? ""}\n${error.cause?.stdout ?? ""}`;
+const missingTarget = (error) => error.code === "ANDROID_UNAVAILABLE" && /No matching elements/.test(output(error));
 
 // The host GPU needs an X display. A service started before the desktop session has none and renders in software.
 export function emulatorGpu(display = process.env.DISPLAY) {
@@ -323,7 +324,7 @@ export async function waitForAndroid(device, predicate, { timeout = 45000, manua
       readError = undefined;
     } catch (error) {
       if (error.code !== "TIMEOUT" && !(error.code === "ANDROID_UNAVAILABLE" &&
-          /Could not obtain layout root/.test(error.cause?.stderr || ""))) throw error;
+          /Could not obtain layout root/.test(output(error)))) throw error;
       readError = error;
       await pause(500);
       continue;

@@ -556,6 +556,18 @@ test("Navigation handles a vanished target when the app has already changed scre
   stuck.tap = async () => { attempts++; throw error; };
   await assert.rejects(collectAndroidCoupons(stuck), { code: "ANDROID_UNAVAILABLE" });
   assert.equal(attempts, 3);
+  // The Linux android command reports the missing element on stdout.
+  const reported = fakeDevice(), reportedTap = reported.tap;
+  stale = true;
+  reported.tap = async (...args) => {
+    await reportedTap(...args);
+    if (stale) {
+      stale = false;
+      throw Object.assign(new CheckError("ANDROID_UNAVAILABLE"),
+        { cause: { stderr: "", stdout: '{"results":[{"action":"tap","status":"no_matches","error":"No matching elements"}]}\n' } });
+    }
+  };
+  assert.equal((await collectAndroidCoupons(reported)).length, 3);
 });
 
 test("Coupon navigation resumes after dismissing the Christmas promotion", async () => {
