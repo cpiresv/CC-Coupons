@@ -1,6 +1,6 @@
 import { lisbonParts, localDay } from "./dates.js";
 
-// These problems need the app open on the Mac.
+// These problems need the app open on the computer.
 const openApp = true;
 const reasons = {
   LAYOUT_CHANGED: ["A app mostrou um ecrã que a leitura não reconheceu.", "retry"],
@@ -39,9 +39,9 @@ export function dayStatus(account, now, dailyTime = "09:00") {
   if (isToday(account.last_success)) return { state: "read", readToday: true, balance };
   const { hour, minute } = lisbonParts(now);
   const [dueHour, dueMinute] = dailyTime.split(":").map(Number);
-  // The check can wait up to two hours for a quiet Mac. All accounts together then take about 30 minutes, and longer with a second try.
+  // The check can wait up to two hours for a quiet computer. All accounts together then take about 30 minutes, and longer with a second try.
   const late = Number(hour) * 60 + Number(minute) - (dueHour * 60 + dueMinute) > 180;
   return late
-    ? { state: "missed", readToday: false, reason: "A verificação de hoje ainda não correu.", action: "Verifique agora. O Mac tem de estar ligado à hora definida.", balance }
-    : { state: "waiting", readToday: false, reason: `Ainda não foi verificada hoje. A verificação começa às ${dailyTime}, ou mais tarde se o Mac estiver ocupado.`, action: null, balance };
+    ? { state: "missed", readToday: false, reason: "A verificação de hoje ainda não correu.", action: "Verifique agora. O computador tem de estar ligado à hora definida.", balance }
+    : { state: "waiting", readToday: false, reason: `Ainda não foi verificada hoje. A verificação começa às ${dailyTime}, ou mais tarde se o computador estiver ocupado.`, action: null, balance };
 }

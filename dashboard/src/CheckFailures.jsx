@@ -20,7 +20,7 @@ function SavedScreen({ id, offline }) {
     <details onToggle={load}>
       <summary>Ver ecrã guardado</summary>
       {screen ? <pre tabIndex="0">{screen}</pre>
-        : <p>{error ? offline ? "Volte a ligar ao Mac para ver o ecrã." : "Não foi possível abrir o ecrã guardado." : "A carregar…"}</p>}
+        : <p>{error ? offline ? "Volte a ligar ao computador para ver o ecrã." : "Não foi possível abrir o ecrã guardado." : "A carregar…"}</p>}
     </details>
   );
 }

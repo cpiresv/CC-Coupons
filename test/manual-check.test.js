@@ -117,7 +117,7 @@ test("Manual refresh recovers a lost acknowledgement, offline status, page reloa
     await page.getByRole("button", { name: "Verificar cupões", exact: true }).click();
     await page.getByText(/Ligação interrompida.*estado da verificação/).waitFor();
     await refreshState();
-    await page.getByText(/A verificar cupões no Mac/).waitFor();
+    await page.getByText(/A verificar cupões no computador/).waitFor();
     const progress = page.getByRole("list", { name: "Progresso por conta" });
     await progress.getByText("A ler o saldo").waitFor();
     await progress.getByText("A abrir a conta").waitFor();
@@ -126,7 +126,7 @@ test("Manual refresh recovers a lost acknowledgement, offline status, page reloa
     assert.equal(await page.getByRole("button", { name: "Operação em curso" }).isDisabled(), true);
     disconnected = true;
     await refreshState();
-    await page.getByText("Volte a ligar ao Mac para confirmar o estado da última verificação.").waitFor();
+    await page.getByText("Volte a ligar ao computador para confirmar o estado da última verificação.").waitFor();
     assert.equal(await progress.count(), 0);
     assert.equal(starts, 1);
     state.running = false;
@@ -138,9 +138,9 @@ test("Manual refresh recovers a lost acknowledgement, offline status, page reloa
     assert.equal(starts, 1);
     assert.equal(await page.getByRole("alert").count(), 0);
     await page.getByRole("button", { name: "Verificar cupões", exact: true }).click();
-    await page.getByText(/A verificar cupões no Mac/).waitFor();
+    await page.getByText(/A verificar cupões no computador/).waitFor();
     await page.reload();
-    await page.getByText(/A verificar cupões no Mac/).waitFor();
+    await page.getByText(/A verificar cupões no computador/).waitFor();
     await progress.getByText("A ler o saldo").waitFor();
     state.running = false;
     state.manualCheck = { ...state.manualCheck, status: "completed", results: [{ accountId: "account-1", ok: false, code: "AUTH_REQUIRED" }], completedAt: new Date().toISOString() };
@@ -162,7 +162,7 @@ test("Manual refresh recovers a lost acknowledgement, offline status, page reloa
     state.accounts.forEach((account) => { delete account.last_success; });
     state.manualCheck = { ...state.manualCheck, status: "failed", error: "CHECK_INTERRUPTED", results: undefined };
     await refreshState();
-    await page.getByRole("alert").getByText(/A verificação foi interrompida no Mac/).waitFor();
+    await page.getByRole("alert").getByText(/A verificação foi interrompida no computador/).waitFor();
     assert.equal(starts, 2);
     assert.deepEqual(errors, []);
   } finally {

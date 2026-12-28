@@ -45,7 +45,7 @@ export default function CardControl({ account, offline, running, activating, clo
           : "Ative durante 10 minutos para usar saldo em loja."}</p>
     {active && <>
       {imageError
-        ? <p role="alert">Não foi possível carregar o código. Volte a ligar ao Mac e reabra a app.</p>
+        ? <p role="alert">Não foi possível carregar o código. Volte a ligar ao computador e reabra a app.</p>
         : <img className="card-code"
             src={`/api/cards/${account.id}/image?expiresAt=${expiresAt}`}
             alt={`Código de autorização e código de barras de ${account.name}`}

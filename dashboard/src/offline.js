@@ -1,7 +1,7 @@
 import { couponStatus, expiring } from "../../src/dates.js";
 
 const storageKey = "cc-coupons-state-v1";
-const unavailable = "Não foi possível carregar os cupões. Ligue o Tailscale e confirme que o Mac está ligado.";
+const unavailable = "Não foi possível carregar os cupões. Ligue o Tailscale e confirme que o computador está ligado.";
 
 export function rememberCard(accountId, card, serverNow) {
   try {

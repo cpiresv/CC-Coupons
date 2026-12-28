@@ -351,9 +351,11 @@ test("Card activation shows a confirmed per-account timer across reload, sleep, 
     await page.screenshot({ path: ".impeccable/review/desktop.png", fullPage: true });
     await page.setViewportSize({ width: 320, height: 700 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    assert.equal(await page.locator(".local-label").innerText(), "Guardados no seu computador");
     offline = true;
     await page.evaluate(() => window.dispatchEvent(new Event("offline")));
-    await page.getByText(/Sem ligação ao Mac. A mostrar/).waitFor();
+    await page.getByText(/Sem ligação ao computador. A mostrar/).waitFor();
+    assert.equal(await page.locator(".local-label").innerText(), "Sem ligação ao computador");
     assert.equal(await page.getByRole("button", { name: "Usar cartão de Conta 1" }).isDisabled(), true);
     // A suspended page resumes from absolute expiry, rather than replaying 595 ticks.
     serverNow += 600000;
@@ -364,7 +366,7 @@ test("Card activation shows a confirmed per-account timer across reload, sleep, 
     assert.equal(await page.locator(".card-code").count(), 0);
     offline = false;
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
-    await page.getByText(/Última sincronização com o Mac/).waitFor();
+    await page.getByText(/Última sincronização com o computador/).waitFor();
     fail = true; activation = undefined;
     await button.click();
     while (!activation) await new Promise(resolve => setTimeout(resolve, 5));

@@ -13,7 +13,7 @@ if (import.meta.env.PROD && "serviceWorker" in navigator) {
       try {
         await registration.update();
       } catch {
-        // Keep the installed version when the Mac cannot be reached.
+        // Keep the installed version when the computer cannot be reached.
       } finally {
         updating = false;
         if (!document.hidden && navigator.onLine) timer = setTimeout(update, 60000);

@@ -92,16 +92,16 @@ test("Built PWA survives an offline browser restart and reconnects without repla
       try { await fetch("/api/check", { method: "POST" }); return true; } catch { return false; }
     }), false);
     await context.setOffline(false);
-    await page.getByText(/Última sincronização com o Mac/).waitFor();
+    await page.getByText(/Última sincronização com o computador/).waitFor();
     assert.equal(await page.getByRole("button", { name: "Verificar cupões" }).isEnabled(), true);
     assert.equal(checks, 0);
     await page.getByRole("button", { name: "Verificar cupões" }).click();
-    await page.getByText(/A verificar cupões no Mac/).waitFor();
+    await page.getByText(/A verificar cupões no computador/).waitFor();
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await page.waitForFunction(() => JSON.parse(localStorage.getItem("cc-coupons-state-v1"))?.data?.manualCheck?.id === "test");
     unavailable = true;
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-    await page.getByText("Volte a ligar ao Mac para confirmar o estado da última verificação.").waitFor();
+    await page.getByText("Volte a ligar ao computador para confirmar o estado da última verificação.").waitFor();
     assert.equal(await page.getByRole("button", { name: "Verificar cupões" }).isDisabled(), true);
     assert.equal(checks, 1);
     manualCheck = { ...manualCheck, status: "completed", results: [], completedAt: new Date().toISOString() };
@@ -180,7 +180,7 @@ test("PWA upgrades existing tabs automatically without clearing data or replayin
     });
     const expectVersion = async (tab, expected) => {
       await tab.waitForFunction(expected => document.querySelector('meta[name="test-version"]')?.content === expected, expected);
-      await tab.getByText(/A verificar cupões no Mac/).waitFor();
+      await tab.getByText(/A verificar cupões no computador/).waitFor();
       assert.equal(await tab.evaluate(() => localStorage.getItem("update-test")), "keep");
       assert.match(await tab.evaluate(() => document.cookie), /update-test=keep/);
     };
@@ -209,7 +209,7 @@ test("PWA upgrades existing tabs automatically without clearing data or replayin
     assert.equal(await page.locator(".coupon").count(), 1);
     broken = false;
     await context.setOffline(false);
-    await page.getByText(/A verificar cupões no Mac/).waitFor();
+    await page.getByText(/A verificar cupões no computador/).waitFor();
     await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
 
     // The foreground timer discovers the next release without a manual reload.

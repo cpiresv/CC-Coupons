@@ -359,7 +359,7 @@ export default function App() {
       }));
     } catch (e) {
       setError(e instanceof TypeError
-        ? "Ligação interrompida. Volte a ligar ao Mac para confirmar se o cartão ficou ativo."
+        ? "Ligação interrompida. Volte a ligar ao computador para confirmar se o cartão ficou ativo."
         : e.message);
     } finally { setActivating(null); }
   }
@@ -384,7 +384,7 @@ export default function App() {
         : { ...current, running: true, manualCheck: result.check, serverNow: result.serverNow });
     } catch (e) {
       setError(["TypeError", "TimeoutError", "AbortError", "SyntaxError"].includes(e.name)
-        ? "Ligação interrompida. Volte a ligar ao Mac para confirmar o estado da verificação."
+        ? "Ligação interrompida. Volte a ligar ao computador para confirmar o estado da verificação."
         : e.message);
     } finally {
       setBusy(false);
@@ -405,7 +405,7 @@ export default function App() {
     : unverifiedAccountIds.length > 0);
   const errorMessage = error || (checkFailed
     ? manualCheck.error === "CHECK_INTERRUPTED"
-      ? "A verificação foi interrompida no Mac. Os últimos cupões confirmados foram preservados. Tente novamente."
+      ? "A verificação foi interrompida no computador. Os últimos cupões confirmados foram preservados. Tente novamente."
       : manualCheck.status === "failed"
         ? "Não foi possível concluir a verificação. Os últimos cupões confirmados foram preservados. Tente novamente."
         : unverifiedAccountIds.length === 1
@@ -414,9 +414,9 @@ export default function App() {
     : "");
   const notice = !busy && !activating && !errorMessage && manualCheck
     ? data.offline
-      ? "Volte a ligar ao Mac para confirmar o estado da última verificação."
+      ? "Volte a ligar ao computador para confirmar o estado da última verificação."
       : manualCheck.status === "running"
-        ? "A verificar cupões no Mac. Pode fechar esta página e voltar mais tarde."
+        ? "A verificar cupões no computador. Pode fechar esta página e voltar mais tarde."
         : ""
     : "";
   const accountName = (id) =>
@@ -462,7 +462,7 @@ export default function App() {
             CC <b>Cupões</b>
           </span>
         </a>
-        <span className="local-label">{data?.offline ? "Sem ligação ao Mac" : "Guardados no seu Mac"}</span>
+        <span className="local-label">{data?.offline ? "Sem ligação ao computador" : "Guardados no seu computador"}</span>
       </header>
       <main>
         <div className="page-heading">
@@ -514,9 +514,9 @@ export default function App() {
         {data && (
           <p role="status" className={data.offline || !data.saved ? "message offline" : "sync-status"}>
             {data.offline
-              ? `Sem ligação ao Mac. A mostrar a cópia guardada em ${instant(data.savedAt)}. Os cupões podem ter mudado.`
+              ? `Sem ligação ao computador. A mostrar a cópia guardada em ${instant(data.savedAt)}. Os cupões podem ter mudado.`
               : data.saved
-                ? `Última sincronização com o Mac: ${instant(data.savedAt)}.`
+                ? `Última sincronização com o computador: ${instant(data.savedAt)}.`
                 : "Não foi possível guardar os cupões neste dispositivo. O acesso sem ligação não está disponível."}
           </p>
         )}

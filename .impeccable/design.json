@@ -273,8 +273,8 @@
     {
       "name": "Offline notice",
       "kind": "custom",
-      "description": "The saved-copy timestamp stays visible when the Mac is unreachable; this is an illustrative state.",
-      "html": "<p role=\"status\" class=\"ds-offline\">Sem ligação ao Mac. A mostrar a cópia guardada em 5/11, 09:00. Os cupões podem ter mudado.</p>",
+      "description": "The saved-copy timestamp stays visible when the computer is unreachable; this is an illustrative state.",
+      "html": "<p role=\"status\" class=\"ds-offline\">Sem ligação ao computador. A mostrar a cópia guardada em 5/11, 09:00. Os cupões podem ter mudado.</p>",
       "css": ".ds-offline{font-family:Manrope,sans-serif;font-size:12.75px;line-height:1.55;padding:15px 20px;margin:0 0 20px;border-radius:8px;background:var(--amber-bg,#fff4d4);color:var(--amber,#795004)}"
     }
   ],
