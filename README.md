@@ -4,9 +4,10 @@ A local monitor for up to four Cartão Continente accounts. Each account uses th
 
 ## Requirements
 
-- macOS with Google Chrome installed.
-- Android SDK with emulator, platform-tools, the `android` command-line tool, Java, and the configured Google Play devices described below.
+- A Linux computer (x86-64) with systemd, KVM access (`/dev/kvm`) and Google Chrome. It runs on Omarchy (Arch Linux) with an AMD GPU.
+- Android SDK with emulator, platform-tools, the `android` command-line tool and the configured Google Play device described below. Java is needed only to install SDK packages.
 - Node.js 22.13 or later. Node's built-in `node:sqlite` provides SQLite without a native package build.
+- [uv](https://docs.astral.sh/uv/) for the picture reader's Python environment.
 - Access to the accounts and their SMS verification codes.
 
 ## Start
@@ -15,52 +16,60 @@ A local monitor for up to four Cartão Continente accounts. Each account uses th
 git clone https://github.com/cpiresv/CC-Coupons.git
 cd CC-Coupons
 npm ci
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python --require-hashes -r requirements.txt
 cp -n .env.example .env
 npm run build
 npm start
 ```
 
-Open <http://127.0.0.1:4310> on the host Mac. For another device on the same local network, open a private network URL printed by `npm start`. Through Tailscale, use the host Mac's Tailscale IPv4 URL printed by the same command. The server listens on IPv4 interfaces and accepts localhost plus the host Mac's assigned private and Tailscale IPv4 addresses. Keep it running while using the dashboard. The daily monitor runs independently of the dashboard server.
+Open <http://127.0.0.1:4310> on the computer. For another device on the same local network, open a private network URL printed by `npm start`. Through Tailscale, use the computer's Tailscale IPv4 URL printed by the same command. The server listens on IPv4 interfaces and accepts localhost plus the computer's assigned private and Tailscale IPv4 addresses. Keep it running while using the dashboard. The daily monitor runs independently of the dashboard server.
 
-When `TAILSCALE_HOST` is configured, the server instead listens only on localhost. Use the private HTTPS address described below from your phone.
+When `TAILSCALE_HOST` or `TAILSCALE_HTTP_HOST` is configured, the server instead listens only on localhost. Use the private addresses described below from your phone.
 
-Do not replace an existing `.env`. Account names, port, browser channel, headless mode, and daily time are configurable there. Restart the dashboard after changing `.env`. Reinstall the daily LaunchAgent if the scheduled time changes.
+Do not replace an existing `.env`. Account names, port, browser channel, headless mode, and daily time are configurable there. Restart the dashboard after changing `.env`. Run `npm run schedule -- install` again if the scheduled time changes.
+
+The picture reader (`src/read-image.py`) reads the balance, coupon discount images, the card timer and barcode on this computer, without a network. It uses [RapidOCR](https://github.com/RapidAI/RapidOCR) with the PP-OCRv6 models included in its package, ONNX Runtime and [zxing-cpp](https://github.com/zxing-cpp/zxing-cpp). `requirements.txt` pins every package with hashes; regenerate it from `requirements.in` with `uv pip compile --python-version 3.12 --python-platform x86_64-manylinux_2_28 --generate-hashes --no-header requirements.in -o requirements.txt`.
 
 ## Phone installation through Tailscale
 
-Keep Tailscale connected on the Mac and phone, signed into the same network. Enable HTTPS certificates for the network. Tailscale Serve remains private; do not enable Funnel.
+Keep Tailscale connected on the computer and phone, signed into the same network. Enable HTTPS certificates for the network. Tailscale Serve remains private; do not enable Funnel. The Linux user must be the Tailscale operator (`sudo tailscale set --operator=$USER`) to run `tailscale serve` without root.
 
-1. Get the Mac's full `.ts.net` DNS name from `tailscale status --json`.
-2. Add `TAILSCALE_HOST=your-mac.your-tailnet.ts.net` to the existing `.env`.
+1. Get the computer's full `.ts.net` DNS name from `tailscale status --json`.
+2. Add `TAILSCALE_HOST=your-computer.your-tailnet.ts.net` to the existing `.env`.
 3. Run `npm run build` and restart the dashboard server.
 4. Run `tailscale serve --bg http://127.0.0.1:4310` (use your configured `PORT`).
 5. Open the printed HTTPS address in Safari on the iPhone.
 6. Choose **Share → Add to Home Screen**, enable **Open as Web App** if shown, and tap **Add**.
 7. Open the installed app once while connected, so it can save its own offline copy.
 
-On this Mac, the CLI is `/Applications/Tailscale.app/Contents/MacOS/Tailscale`. `serve status` shows the private HTTPS mapping. `serve --https=443 off` removes it without deleting account data. HTTPS certificates renew through Tailscale; the Mac's `.ts.net` certificate name is published in certificate transparency logs, but the dashboard remains private.
+`tailscale serve status` shows the private HTTPS mapping. `tailscale serve --https=443 off` removes it without deleting account data. HTTPS certificates renew through Tailscale; the `.ts.net` certificate name is published in certificate transparency logs, but the dashboard remains private.
 
-If a phone can reach the Mac by Tailscale IP but cannot resolve its `.ts.net` name, check that phone's DNS settings. A custom DNS profile can interfere with MagicDNS even when Tailscale is connected. Avoid changing DNS for the whole network before identifying the device-specific cause.
+If a phone can reach the computer by Tailscale IP but cannot resolve its `.ts.net` name, check that phone's DNS settings. A custom DNS profile can interfere with MagicDNS even when Tailscale is connected. Avoid changing DNS for the whole network before identifying the device-specific cause.
 
-This Mac also provides an online-only fallback at <http://100.101.125.114:4310/>. It uses private Tailscale TCP forwarding, while Express stays bound to localhost. The forwarding command is `tailscale serve --bg --tcp=4310 tcp://127.0.0.1:4310`; remove only this fallback with `tailscale serve --tcp=4310 off`. The fallback bypasses DNS, but HTTP does not support the service worker, so it cannot provide offline app loading. Use the HTTPS address for the full PWA once name resolution works.
+#### Keep an existing address
+
+An installed dashboard keeps the address it was added with. When the server moves to another computer, the previous Tailscale device can keep that address and forward to the new computer:
+
+- On the new computer, set `TAILSCALE_HOST` to the previous device's `.ts.net` name and expose the server to the tailnet only, with `tailscale serve --bg --tcp=4310 tcp://127.0.0.1:4310`. `tailscale serve --tcp=4310 off` removes it.
+- On the previous device, Tailscale Serve proxies its HTTPS address to `http://NEW-TAILSCALE-IP:4310` and keeps the `Host` header.
+- An online-only HTTP address of the previous device (`http://ITS-TAILSCALE-IP:4310/`) can forward over TCP to the new computer's port 4310. Set `TAILSCALE_HTTP_HOST` to that exact `address:port`. The server accepts it only through loopback, as Tailscale Serve delivers it, and only with its own `http://` origin. HTTP does not support the service worker, so this address cannot load the app offline.
 
 The production build includes the manifest, Home Screen icons, and a versioned service worker. The service worker saves the app shell, fonts, and store logos. The dashboard saves the latest successful API response in this device's local storage. Development mode does not install a service worker. While visible and online, the installed dashboard checks for a new build every minute and when reopened or reconnected. A new version activates only after all its offline files download successfully, then reloads open dashboard pages once. Cookies and saved account data remain intact. Failed downloads keep the previous version. An older installation may need one normal reload to discover this updater; clearing cookies or site data is unnecessary. The online-only HTTP fallback loads new builds on a normal page reload.
 
-Without a connection, the dashboard shows the saved copy and its synchronization time. Each account retains its actual last successful coupon-check time. Expiry, upcoming status, and 48-hour badges use the current Lisbon date even offline. Checks are disabled offline and never queued for later. Live access resumes when connectivity returns. API errors do not overwrite the saved copy. The Mac must remain awake for new data and checks; offline offers can have changed since collection. External coupon images are not saved, but coupon text and conditions remain available.
+Without a connection, the dashboard shows the saved copy and its synchronization time. Each account retains its actual last successful coupon-check time. Expiry, upcoming status, and 48-hour badges use the current Lisbon date even offline. Checks are disabled offline and never queued for later. Live access resumes when connectivity returns. API errors do not overwrite the saved copy. The computer must stay on and awake for new data and checks; offline offers can have changed since collection. External coupon images are not saved, but coupon text and conditions remain available.
 
-Manual checks acknowledge immediately and continue on the Mac after the page closes or disconnects. While a manual check runs, the visible dashboard polls every two seconds and shows each selected account’s stage. Android coupon reads include the current store and the number read out of its verified total. Reopening the page restores the live progress or the latest result without starting another check. Offline copies cannot confirm progress or completion. A server restart during an unfinished check reports interruption. Normal shutdown waits for the current check. Older installed dashboard versions retain the previous synchronous API response until their app update activates.
+Manual checks acknowledge immediately and continue on the computer after the page closes or disconnects. While a manual check runs, the visible dashboard polls every two seconds and shows each selected account’s stage. Android coupon reads include the current store and the number read out of its verified total. Reopening the page restores the live progress or the latest result without starting another check. Offline copies cannot confirm progress or completion. A server restart during an unfinished check reports interruption. Normal shutdown waits for the current check. Older installed dashboard versions retain the previous synchronous API response until their app update activates.
 
 Offline data is private account information stored on that device. Clearing the site's storage removes it; the browser can also evict it. Safari and the installed web app can have separate storage, so load the installed app online before relying on it offline.
 
-This Mac uses the LaunchAgent `local.cc-coupons.server` to start the dashboard at login and restart it after exit. Its definition is `~/Library/LaunchAgents/local.cc-coupons.server.plist`; output goes to `data/server.log` and `data/server-error.log`. It runs separately from the daily collector. Restart it after changing configuration or server code:
+The systemd user service `cc-coupons.service` starts the dashboard at boot and restarts it after a failure. `npm run schedule -- install` writes it to `~/.config/systemd/user/` together with the daily check (see [Daily scheduling](#daily-scheduling)); output goes to `data/server.log` and `data/server-error.log`. Restart it after changing configuration or server code:
 
 ```sh
-launchctl kickstart -k "gui/$(id -u)/local.cc-coupons.server"
+systemctl --user restart cc-coupons.service
 ```
 
-Do not restart during a check. `launchctl print "gui/$(id -u)/local.cc-coupons.server"` shows its state. Update its Node executable and project paths if either installation moves. To stop automatic serving, use `launchctl bootout "gui/$(id -u)/local.cc-coupons.server"` and remove its plist. This leaves the daily collector and all account data intact.
-
-Set `ProcessType` to `Interactive` in both LaunchAgents. The Android emulator and accessibility reader inherit the job's resource limits. `Background` priority caused Android's System UI to stop responding during startup, leaving checks on the welcome screen. `Interactive` gives these processes normal application resources; it does not open emulator windows. Reinstall the daily job with `npm run schedule -- install` after this setting changes. For the server, unload and bootstrap its plist after editing it; `kickstart` alone does not reload plist settings.
+Do not restart during a check; a stop waits up to 10 minutes for a running check. `systemctl --user status cc-coupons.service` shows its state. Run `npm run schedule -- install` again if the project or Node moves.
 
 ## Authentication
 
@@ -80,13 +89,13 @@ A SQLite process lock covers login, checks, scheduling, and notification dispatc
 
 ### Use the card in store
 
-Select **Usar cartão** under the account you want to use. The Mac opens that account's official app and skips coupon selection. It reads the generated barcode and remaining authorization time. The dashboard displays the original code with a countdown and hides it when time expires. Activation does not make a purchase or select coupons.
+Select **Usar cartão** under the account you want to use. The computer opens that account's official app and skips coupon selection. It reads the generated barcode and remaining authorization time. The dashboard displays the original code with a countdown and hides it when time expires. Activation does not make a purchase or select coupons.
 
-The authorization is stored locally in SQLite, so reloading the dashboard or restarting its server does not restart the timer. Repeated requests reuse an unexpired authorization. Activation shares the operation lock with checks and login. The Mac must be awake and reachable to activate a card; offline requests are never queued.
+The authorization is stored locally in SQLite, so reloading the dashboard or restarting its server does not restart the timer. Repeated requests reuse an unexpired authorization. Activation shares the operation lock with checks and login. The computer must be on and reachable to activate a card; offline requests are never queued.
 
 The saved dashboard retains the confirmed expiry time while offline. Reloading it offline cannot retrieve the uncached barcode image.
 
-The official app does not expose the timer as accessible text. `src/read-card.swift` uses macOS Vision to read it and verify the barcode before saving the cropped card image. This requires the Swift toolchain from Xcode Command Line Tools. Missing or unreadable authorization data fails without displaying an active card. Card images use the private API, are not cached, and cannot be fetched after expiry.
+The official app does not expose the timer as accessible text. The picture reader reads it below the card and requires exactly one barcode inside the card before saving the cropped card image. Missing or unreadable authorization data fails without displaying an active card. Card images use the private API, are not cached, and cannot be fetched after expiry.
 
 ### Coupon collection
 
@@ -98,7 +107,7 @@ Daily and manual checks also read each account's spendable balance from the offi
 
 The line above the accounts shows the result of the day. If an account has no good reading today, it names the account, the reason, and what to do.
 
-The balance is read before coupons, using macOS Vision on the observed balance region. Lifetime savings (**Já ganhou**) and coupon discounts are excluded. An unreadable balance preserves the previous amount and timestamp, displays a failed-update message, and lets coupon collection continue. A later coupon failure does not discard a balance already confirmed during that check.
+The balance is read before coupons, with the picture reader on the observed balance region. Lifetime savings (**Já ganhou**) and coupon discounts are excluded. An unreadable balance preserves the previous amount and timestamp, displays a failed-update message, and lets coupon collection continue. A later coupon failure does not discard a balance already confirmed during that check.
 
 All account checks read the official app's accessibility tree. The same manual check, dashboard button, daily schedule, history, comparison, and Telegram outbox process its coupons. The collector discovers store names from the full accessibility tree, including off-screen tabs. It reveals the store row vertically, then swipes horizontally to reach tabs on either side.
 
@@ -106,7 +115,7 @@ It opens each store's list entries individually, including upcoming coupons, and
 
 The fixed Back button uses its verified screen position for a direct tap, avoiding another element lookup. Missing or invalid positions fall back to the Android reader's selector lookup. Scrolling links keep selector-based taps because their reported positions can lag behind the app's transitions. Every navigation still validates the resulting screen.
 
-Each device uses Android 16 Google Play ARM64, 3 GB RAM, and two CPU cores. In dedicated mode, device names, ports, and storage are fixed per account:
+Each device uses the Android 16 Google Play x86_64 system image (`system-images;android-36;google_apis_playstore;x86_64`), 3 GB RAM, and two CPU cores. The official app is ARM64 only; the system image runs it through its built-in ARM translation. In dedicated mode, device names, ports, and storage are fixed per account:
 
 | Account | Device | Port | Storage |
 | --- | --- | --- | --- |
@@ -117,7 +126,11 @@ Each device uses Android 16 Google Play ARM64, 3 GB RAM, and two CPU cores. In d
 
 Each Android Virtual Device (AVD) definition must point to its own directory under the configured data directory. Set Android to **Português (Portugal)** for each user. After signing in to Continente, open the profile icon → **Definições** → **Idioma** and select **Português**. The app has a separate language preference. The coupon reader validates Portuguese labels. Install [Cartão Continente from Google Play](https://play.google.com/store/apps/details?id=pt.continente.ContinenteTelemovel) and sign in to the matching account.
 
-The SDK defaults to `~/Library/Android/sdk`. Set `ANDROID_HOME` or `ANDROID_SDK_ROOT` for another location. The collector requires `platform-tools/adb`, `emulator/emulator`, and `cmdline-tools/latest/bin/android`. It uses `JAVA_HOME` when set, otherwise the Homebrew OpenJDK installation. Configure these variables in `.env` when the daily job also needs them.
+The SDK defaults to `~/Android/Sdk`. Set `ANDROID_HOME` or `ANDROID_SDK_ROOT` for another location, in `.env` when the systemd services also need it. The collector requires `platform-tools/adb`, `emulator/emulator`, and `cmdline-tools/latest/bin/android`. Install them with Java 21 (`jdk21-openjdk` on Arch):
+
+```sh
+sdkmanager --sdk_root=$HOME/Android/Sdk "cmdline-tools;latest" platform-tools emulator "system-images;android-36;google_apis_playstore;x86_64"
+```
 
 ```sh
 npm run login -- account-3   # Opens the configured device for manual login
@@ -126,20 +139,20 @@ npm run check -- account-3   # Refreshes the dashboard and dispatches notificati
 
 Dashboard, CLI, and scheduled checks process the selected accounts one at a time. Each check closes the emulator it started before moving to the next account. The operation lock covers the full run, and notifications are sent after all selected accounts finish.
 
-The monitor uses host graphics (`-gpu host`). Automatic graphics selection used SwiftShader software rendering for hidden emulators on this Mac, adding substantial CPU load during parallel checks.
+The monitor uses host graphics (`-gpu host`) when an X display is reachable (`DISPLAY`, such as the desktop's XWayland). Host graphics need that display even for hidden emulators. Without one, for example when systemd starts a service before the desktop session, the emulator renders with SwiftShader (`-gpu swiftshader_indirect`), which uses more CPU.
 
 In dedicated mode, checks can reuse an open device and leave it running. Shared mode requires a closed emulator at the start of each operation. The collector checks the device identity before accessing the app.
 
 Emulators started by the monitor use separate virtual networks (`-feature -WiFiPacketStream`), avoiding connection timeouts seen with these devices on the shared Wi-Fi network. This uses Android’s documented [isolated networking mode](https://developer.android.com/studio/run/emulator-networking-interconnect).
 
-Cold starts use `-no-snapshot`, preserving installed apps and authentication data. The collector flushes Android storage before shutting down a device it started. Quick Boot previously restored a blank sign-in screen. Local commands disable wireless discovery with `ADB_MDNS=0` because the installed ADB discovery service crashed on this Mac.
+Cold starts use `-no-snapshot`, preserving installed apps and authentication data. The collector flushes Android storage before shutting down a device it started. Quick Boot previously restored a blank sign-in screen. Local commands disable wireless discovery with `ADB_MDNS=0`; the monitor does not need it.
 
 ### Migrate to one emulator
 
 Shared mode uses `cc_coupons_shared` on port `5572`. Set `ANDROID_SHARED_USERS` to distinct Android user IDs in account order. The owner has ID `0`. The steps below migrate the three default accounts.
 
 1. Run `node src/cli.js android-identities` while the three dedicated devices still have their original sessions. This saves account number hashes in the private data directory.
-2. Create `cc_coupons_shared` with the same Android 16 Google Play ARM64 system image. Set its storage directory to `data/android/shared.avd` and allocate 8 GiB of internal storage before its first boot.
+2. Create `cc_coupons_shared` with the Android 16 Google Play x86_64 system image and the Pixel 7 profile. Set its storage directory to `data/android/shared.avd` and allocate 8 GiB of internal storage before its first boot.
 3. Start the shared device on port `5572` and install the official app for the owner. Verify that `adb -s emulator-5572 shell pm get-max-users` reports at least three.
 4. Create two secondary users with `adb -s emulator-5572 shell pm create-user`. For each returned ID, run `adb -s emulator-5572 shell cmd package install-existing --user ID pt.continente.ContinenteTelemovel`. Close the emulator.
 5. Run `ANDROID_SHARED_USERS=0,10,11 npm run login -- account-1` with the actual IDs. Repeat for `account-2` and `account-3`. Sign in to the corresponding Continente account in each window and select Portuguese.
@@ -165,7 +178,7 @@ The reader also closes the exclusive-coupon announcement before verifying the ac
 
 From December 1 through 24, 2026, each manual or scheduled Android refresh checks for that account’s Advent gift. It opens the calendar from the popup or the home banner, taps the door for the current Lisbon date, and waits for the app to show the reward. If the reward display stalls, the refresh logs it as unconfirmed and reopens the app. It reads the balance and coupons once Home is ready. Once claimed, the app removes the gift banner for that day.
 
-The observed in-app update screen receives one bounded five-minute extension before a retryable timeout. Balance recognition waits up to 90 seconds for the amount after the home screen loads and rechecks the screen between attempts. If a coupon's accessibility label omits the discount unit, the reader verifies that coupon's image. It requires confident text recognition or a strict match to verified artwork, including the unit region, and checks the result against the accessible number. An unclear discount image gets a new picture and another try after three seconds, at most three tries in total. A value that an earlier check confirmed from the image of the same coupon (same brand, code, dates, conditions and amount, in any account) is used again without a new picture. For the balance, the amount that the app gives as text must match a fast read of the picture; without that text, the accurate reader decides alone. The accurate reader may take four minutes, because macOS can rebuild its recognition model first. Unconfirmed discounts preserve the previous snapshot. The bundled Wells €30 and 15% references come from the official images already listed in `src/extraction.js`; their stylized units are not reliably recognized as text.
+The observed in-app update screen receives one bounded five-minute extension before a retryable timeout. Balance recognition waits up to 90 seconds for the amount after the home screen loads and rechecks the screen between attempts. If a coupon's accessibility label omits the discount unit, the reader verifies that coupon's image. It requires confident text recognition or a strict match to verified artwork, including the unit region, and checks the result against the accessible number. An unclear discount image gets a new picture and another try after three seconds, at most three tries in total. A value that an earlier check confirmed from the image of the same coupon (same brand, code, dates, conditions and amount, in any account) is used again without a new picture. For the balance, the amount that the app gives as text must match a read of the balance region; without that text, a read of the whole screen decides alone. Both need one amount in the exact format, and the whole-screen read a confidence of at least 0.9. A discount image needs one amount with its unit inside the image, at the same confidence. Unconfirmed discounts preserve the previous snapshot. The bundled Wells €30 and 15% references come from the official images already listed in `src/extraction.js`; their stylized units are not reliably recognized as text.
 
 The app does not expose image URLs in its accessibility tree. The dashboard shows the discount text and coupon conditions without an invented image. Activation and usage remain unknown; the collector never selects, activates, archives, or redeems coupons.
 
@@ -213,7 +226,7 @@ sqlite3 data/coupons.sqlite 'SELECT state, count(*) FROM outbox GROUP BY state;'
 
 Messages themselves contain coupon details. Do not publish the database.
 
-## Daily scheduling on macOS
+## Daily scheduling
 
 ```sh
 npm run schedule -- install
@@ -221,19 +234,23 @@ npm run schedule -- status
 npm run schedule -- uninstall
 ```
 
-Set `DAILY_CHECK_TIME=09:00` in `.env` and run `npm run schedule -- install` to set the daily trigger. macOS uses the Mac's local clock for the trigger. The app uses Lisbon time for the daily guard, which matches the Mac's Madeira time zone.
+Set `DAILY_CHECK_TIME=09:00` in `.env` and run `npm run schedule -- install`. It writes three systemd user units to `~/.config/systemd/user/`, enables them and turns on lingering (`loginctl enable-linger`), so they run after boot without a login:
 
-The LaunchAgent is `local.cc-coupons.daily`. Its calendar trigger fires at the configured time and catches up when the Mac wakes from sleep. The agent also checks at login and skips any day it already attempted. While the Mac is overloaded (more waiting work than processor cores, over one or five minutes), the scheduled check looks again every two minutes and starts at the latest two hours after the configured time. Manual checks start at once. If another operation holds the lock, the scheduler retries once a minute for up to 15 minutes.
+- `cc-coupons.service`: the dashboard server (see above).
+- `cc-coupons-daily.timer`: fires at the configured time in Lisbon time (`OnCalendar=… Europe/Lisbon`), whatever the computer's time zone. `Persistent=true` catches up a time missed while the computer was off or asleep. It also fires two minutes after boot or login.
+- `cc-coupons-daily.service`: runs `node src/schedule.js tick`, which skips any day it already attempted and any time before the configured one. Output goes to `data/daily.log` and `data/daily-error.log`.
+
+While the computer is overloaded (more waiting work than processor cores, over one or five minutes), the scheduled check looks again every two minutes and starts at the latest two hours after the configured time. Manual checks start at once. If another operation holds the lock, the scheduler retries once a minute for up to 15 minutes. `uninstall` removes the server and the schedule.
 
 Checks that fail consume that day's scheduled attempt. The monitor retries transient failures inside the check, preserves previous data, and sends a repeated-failure alert after three failed checks. Manual checks remain available.
 
-To inspect the generated property list before installation:
+To inspect the generated units before installation:
 
 ```sh
 npm run schedule -- print
 ```
 
-The schedule uses the installed Homebrew formula's stable Node path when available. Other installations use the current absolute Node executable. Reinstall the schedule if the project or that executable moves.
+The units use the absolute path of the Node executable that ran the command. Reinstall the schedule if the project or that executable moves.
 
 ## What was verified on the actual website
 
@@ -262,17 +279,17 @@ The dashboard shows the latest 200 history events; the complete event history an
 
 ## Local data and troubleshooting
 
-Everything private lives under `data/`, ignored by Git. `.env`, build output, browser data, debug screenshots, and logs are also ignored. The data directory uses owner-only permissions. If setting `DATA_DIR`, use a location outside the repository. The SQLite database is local and not encrypted by this app; protect the Mac and its backups.
+Everything private lives under `data/`, ignored by Git. `.env`, build output, browser data, debug screenshots, and logs are also ignored. The data directory uses owner-only permissions. If setting `DATA_DIR`, use a location outside the repository. The SQLite database is local and not encrypted by this app; protect the computer and its backups.
 
 - `data/coupons.sqlite`: accounts, snapshots, events, notification outbox, and scheduler state.
 - `data/checks.log`: timestamps, account IDs, safe status codes, counts, and collection source (`android` for the configured accounts).
 - `data/debug/`: failure screenshots, with headers, account sidebar, form fields, and login frames masked. At most 20 generated failure screenshots are retained. Treat all screenshots as private.
 - `data/android/`: private emulator storage and logs. The `account-N-last-error` and `account-N-last-balance-error` files retain separate diagnostics for coupon and balance failures. The `account-N-previous-…` files keep the failure before that one, for example the first of two tries. The PNGs may contain account information. The JSON files record the time, error code, and stack. Temporary accessibility captures are removed after each check.
-- `data/launchd.log` and `data/launchd-error.log`: scheduled process output.
+- `data/daily.log` and `data/daily-error.log`: scheduled process output. `data/server.log` and `data/server-error.log`: dashboard server output.
 
 If the portal changes, keep the previous database, inspect the authenticated page, and update the extractor and its tests. A failed check never confirms an empty inventory.
 
-The HTTP server checks Host and Origin, refuses cross-site requests, and does not expose profile files or tokens. With `TAILSCALE_HOST`, only loopback connections can reach the server; its exact HTTPS hostname is accepted from the local Tailscale proxy. Forwarded headers never expand the allowed hosts or origins. Tailscale network policy controls which devices can connect. Without that setting, devices on the local network can also access the dashboard. There is no separate app password: permitted devices can view coupons and trigger checks. The Mac must remain awake and the server must remain running. Any program running as your macOS user can still access local data. Do not expose the server through port forwarding, Funnel, or a public proxy.
+The HTTP server checks Host and Origin, refuses cross-site requests, and does not expose profile files or tokens. With `TAILSCALE_HOST`, only loopback connections can reach the server; its exact HTTPS hostname is accepted from the local Tailscale proxy. Forwarded headers never expand the allowed hosts or origins. Tailscale network policy controls which devices can connect. Without that setting, devices on the local network can also access the dashboard. There is no separate app password: permitted devices can view coupons and trigger checks. The computer must stay on and the server must remain running. Any program running as your Linux user can still access local data. Do not expose the server through port forwarding, Funnel, or a public proxy.
 
 For development, run `npm start` and `npm run dev` in separate terminals. Vite proxies API traffic to the configured backend port and only accepts the two local development origins. Production serves the built dashboard directly from Express.
 
@@ -282,6 +299,8 @@ For development, run `npm start` and `npm run dev` in separate terminals. Vite p
 npm test
 npm run build
 ```
+
+The picture reader tests need the `.venv` from [Start](#start). They draw synthetic screens with `test/fixtures/draw.py`.
 
 Tests cover date parsing/DST, expiry boundaries, observed markup in a real headless Chrome instance, failed extraction preservation, account separation, history, deduplication, process locks, Telegram delivery outcomes, the schedule gate, local API request checks, Android detail parsing and complete-store collection, and mobile store selection across coupon, comparison, and history views. `test/simulator.test.js` replays invented app screens with 69 breakages (unknown popups, moved or renamed controls, slow screens, lost sessions) through the real check. Dashboard tests use synthetic offers. Telegram tests use a fake transport and do not contact recipients.
 
@@ -293,7 +312,7 @@ The live check establishes current portal access, not permanent authentication. 
 
 - `src/auth.js`: independent profiles, interactive login, scoped Chrome import, screenshots.
 - `src/android.js`: dedicated emulator lifecycle, manual app login, and accessibility-based coupon collection.
-- `src/image-text.js`: runs the Swift image readers with a time limit.
+- `src/image-text.js`, `src/read-image.py`: the offline picture reader for balance, discounts, card and the promotion close button, run with a time limit.
 - `src/screens.js`: recognition of app screens and popups, and the choice of a safe close control.
 - `src/failures.js`: failure history and removal of personal data from saved screens.
 - `src/status.js`: result of the day for each account, shared with the dashboard.
@@ -301,7 +320,7 @@ The live check establishes current portal access, not permanent authentication. 
 - `src/storage.js`, `src/dates.js`: SQLite, comparison/history, and Lisbon dates.
 - `src/notifications.js`: Telegram outbox dispatch and deduplication.
 - `src/monitor.js`, `src/lock.js`: orchestration, retries, logging, and mutual exclusion.
-- `src/schedule.js`: launchd setup and daily schedule gate.
+- `src/schedule.js`: systemd user units and daily schedule gate.
 - `src/server.js`, `dashboard/src/`: local-network Express API and React dashboard.
 
 Manrope font files in `public/fonts/` use the included SIL Open Font License.
