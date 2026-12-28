@@ -133,7 +133,7 @@ function carouselSwipe(nodes, forward) {
   const box = boxOf(nodes.find((n) => /^splide\d+-slide\d+$/.test(n["resource-id"] || "") && visible(n)));
   if (!box) return null;
   const [left, top, right, bottom] = box, y = Math.round((top + bottom) / 2);
-  const [near, far] = [.2, .8].map((part) => Math.round(left + (right - left) * part));
+  const [near, far] = [.1, .9].map((part) => Math.round(left + (right - left) * part));
   return forward ? [far, y, near, y] : [near, y, far, y];
 }
 
@@ -301,12 +301,15 @@ export async function collectAndroidCoupons(device, onProgress = () => {}, { con
             const from = position, next = nextUnread(read, from, expected);
             const swipe = carouselSwipe(nodes, next > from);
             if (!swipe || moves > expected + 2) throw new CheckError("LAYOUT_CHANGED");
-            // One coupon per swipe. The carousel takes a faster swipe as a flick and can skip a coupon.
-            for (let step = Math.abs(next - from); step; step--) await device.swipe(swipe, 600);
+            // One coupon per swipe. The carousel takes a faster swipe as a flick and can skip a coupon,
+            // and a short one can fall back to the same coupon when the computer is busy.
+            for (let step = Math.abs(next - from); step; step--) await device.swipe(swipe, 1000);
             const ready = detailReady();
+            let unmoved = 0;
+            // The same position twice means that the swipe had no effect, so the next move repeats it.
             // The same coupon under another number means that the screen is still changing.
-            nodes = await device.waitFor((ns) => ready(ns) && position !== from &&
-              (read.has(position) || ![...read.values()].some((other) => other.key === coupon.key)), { timeout: 10000 });
+            nodes = await device.waitFor((ns) => ready(ns) && (position === from ? ++unmoved > 1
+              : read.has(position) || ![...read.values()].some((other) => other.key === coupon.key)), { timeout: 10000 });
             if (!read.has(position)) await save();
           }
         } catch (error) {

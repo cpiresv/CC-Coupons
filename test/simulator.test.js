@@ -130,6 +130,7 @@ const breakages = {
   "coupon without a carousel": [(sim) => sim.alter(rename(/^splide13-slide0\d$/, "Card")), ok],
   "first coupon of the list in the middle of the carousel": [(sim) => { sim.order = (i, total) => (i + 2) % total; }, { ...ok, opened: 3 }],
   "swipe that skips a coupon": [(sim) => { sim.swipeStep = (count) => count === 1 ? 2 : 1; }, { ...ok, opened: 3 }],
+  "swipe without effect": [(sim) => { sim.swipeStep = (count) => count === 2 ? 0 : 1; }, { ...ok, opened: 3 }],
   "carousel that stops moving halfway": [(sim) => { sim.swipeStep = (count) => count < 3 ? 1 : 0; }, { ...ok, opened: 10 }],
   "popup over the Back button during a swipe": [(sim) => { sim.swipeStep = () => {
     const page = popup("b56-Popup", ["Campanha"], [["Fechar", X, "stay"], ["Ativar", [0, 144, 118, 262], accept]], { box: [0, 0, 1080, 2400] });
