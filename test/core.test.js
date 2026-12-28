@@ -1,5 +1,6 @@
 import test from "node:test";
 import http from "node:http";
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
@@ -385,7 +386,42 @@ test("Scheduler uses Lisbon wall time including DST and generates valid systemd 
   assert.match(dashboard, /^Restart=on-failure$/m);
   assert.match(dashboard, /^WantedBy=default\.target$/m);
 });
-test("LAN and Tailscale API accepts this Mac's addresses and rejects foreign hosts, origins, invalid accounts and concurrent checks", async (t) => {
+test("A forwarded Tailscale HTTP address is accepted only exactly, through loopback, with its own origin", async () => {
+  const db = openStore(":memory:");
+  const httpHost = "100.101.125.114:4310";
+  const forwarded = createApp(db, async () => [], "coupon-mac.tail1234.ts.net", undefined, undefined, httpHost).listen(0, "127.0.0.1");
+  const plain = createApp(db, async () => [], "coupon-mac.tail1234.ts.net").listen(0, "127.0.0.1");
+  await Promise.all([forwarded, plain].map((s) => new Promise((r) => s.once("listening", r))));
+  const status = (server, headers) => new Promise((resolve, reject) => {
+    const req = http.request(`http://127.0.0.1:${server.address().port}/api/state`, { headers }, (res) => {
+      res.resume();
+      res.on("end", () => resolve(res.statusCode));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+  try {
+    assert.equal(await status(forwarded, { Host: httpHost }), 200);
+    assert.equal(await status(forwarded, { Host: httpHost, Origin: `http://${httpHost}` }), 200);
+    for (const origin of [`https://${httpHost}`, "http://100.101.125.114", "https://coupon-mac.tail1234.ts.net"])
+      assert.equal(await status(forwarded, { Host: httpHost, Origin: origin }), 403, origin);
+    for (const host of ["100.101.125.114", "100.101.125.114:4311", "100.101.125.115:4310", "100.101.125.114:43100"])
+      assert.equal(await status(forwarded, { Host: host }), 403, host);
+    assert.equal(await status(plain, { Host: httpHost }), 403);
+    assert.equal(await status(forwarded, { Host: "coupon-mac.tail1234.ts.net", Origin: "https://coupon-mac.tail1234.ts.net" }), 200);
+  } finally {
+    await Promise.all([forwarded, plain].map((s) => new Promise((r) => s.close(r))));
+    db.close();
+  }
+});
+test("Configuration accepts only a Tailscale IPv4 address with a port as the forwarded HTTP address", () => {
+  const load = (value) => execFileSync(process.execPath, ["--input-type=module", "-e", 'import("./src/config.js").then(c => console.log(c.tailscaleHttpHost))'],
+    { env: { ...process.env, TAILSCALE_HTTP_HOST: value }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  assert.equal(load("100.101.125.114:4310"), "100.101.125.114:4310");
+  for (const value of ["100.101.125.114", "192.168.1.10:4310", "100.128.0.1:4310", "100.101.125.256:4310", "evil.test:4310", "100.101.125.114:4310 "])
+    assert.throws(() => load(value), value);
+});
+test("LAN and Tailscale API accepts this computer's addresses and rejects foreign hosts, origins, invalid accounts and concurrent checks", async (t) => {
   t.mock.method(os, "networkInterfaces", () => ({
     en0: [
       "192.168.1.10", "10.1.2.3", "172.16.0.2", "172.31.0.2",

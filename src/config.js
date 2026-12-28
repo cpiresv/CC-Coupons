@@ -25,7 +25,11 @@ if (!Number.isInteger(port) || port < 1024 || port > 65535)
   throw new Error("Invalid PORT");
 export const tailscaleHost = process.env.TAILSCALE_HOST || "";
 if (tailscaleHost && !/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(tailscaleHost))
-  throw new Error("TAILSCALE_HOST must be this Mac's full .ts.net hostname");
+  throw new Error("TAILSCALE_HOST must be a full .ts.net hostname");
+// Another Tailscale device can forward plain HTTP to this server. Only its exact address and port are accepted.
+export const tailscaleHttpHost = process.env.TAILSCALE_HTTP_HOST || "";
+if (tailscaleHttpHost && !/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){2}:[1-9]\d{0,4}$/.test(tailscaleHttpHost))
+  throw new Error("TAILSCALE_HTTP_HOST must be a Tailscale IPv4 address with its port");
 export function selectAccounts(id = "all") {
   if (id === "all") return accounts;
   const account = accounts.find((a) => a.id === id);

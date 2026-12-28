@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
-import { root, port, tailscaleHost, selectAccounts } from "./config.js";
+import { root, port, tailscaleHost, tailscaleHttpHost, selectAccounts } from "./config.js";
 import { openStore, dashboardData } from "./storage.js";
 import { runChecks } from "./monitor.js";
 import { isBusy } from "./lock.js";
@@ -25,7 +25,7 @@ function localHosts() {
   );
 }
 
-export function createApp(db, check = runChecks, privateHost = tailscaleHost, activate = activateCard, sendCard = sendCardPhoto) {
+export function createApp(db, check = runChecks, privateHost = tailscaleHost, activate = activateCard, sendCard = sendCardPhoto, httpHost = tailscaleHttpHost) {
   const app = express();
   let running = false;
   let pendingCheck;
@@ -39,9 +39,11 @@ export function createApp(db, check = runChecks, privateHost = tailscaleHost, ac
   app.locals.finishCheck = () => pendingCheck;
   app.disable("x-powered-by");
   app.use((req, res, next) => {
-    const privateHttps = privateHost && req.headers.host === privateHost &&
-      ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress);
-    if (!privateHttps && !localHosts().has(req.headers.host))
+    // Tailscale Serve delivers both private addresses through loopback.
+    const loopback = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress);
+    const privateHttps = privateHost && req.headers.host === privateHost && loopback;
+    const forwardedHttp = httpHost && req.headers.host === httpHost && loopback;
+    if (!privateHttps && !forwardedHttp && !localHosts().has(req.headers.host))
       return res.status(403).json({ error: "Local network access only" });
     if (
       req.headers.origin &&
@@ -159,9 +161,11 @@ export function createApp(db, check = runChecks, privateHost = tailscaleHost, ac
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const db = openStore();
   const app = createApp(db);
-  const server = app.listen(port, tailscaleHost ? "127.0.0.1" : "0.0.0.0", () => {
+  // Tailscale Serve reaches the server through loopback, so it then stays off the local network.
+  const server = app.listen(port, tailscaleHost || tailscaleHttpHost ? "127.0.0.1" : "0.0.0.0", () => {
     if (tailscaleHost) console.log(`Dashboard: https://${tailscaleHost}`);
-    else for (const host of localHosts()) console.log(`Dashboard: http://${host}`);
+    if (tailscaleHttpHost) console.log(`Dashboard: http://${tailscaleHttpHost}`);
+    if (!tailscaleHost && !tailscaleHttpHost) for (const host of localHosts()) console.log(`Dashboard: http://${host}`);
   });
   server.on("error", () => {
     console.error("Dashboard failed to bind the configured port.");
