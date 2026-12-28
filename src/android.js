@@ -74,6 +74,7 @@ export async function selectAndroidUser(adb, id) {
   throw new CheckError("TIMEOUT");
 }
 
+const couponDetail = (nodes) => nodes.some((n) => /-CouponDetail\w*$/.test(n["resource-id"] || "") || ["CouponDetail", "Detalhe do cupão"].includes(label(n)));
 const isDateRange = (text) => { try { return !!parseDateRange(text); } catch { return false; } };
 
 export function parseAndroidCoupon(nodes, brand) {
@@ -86,7 +87,7 @@ export function parseAndroidCoupon(nodes, brand) {
     return texts[0];
   };
   try {
-    if (!nodes.some((n) => /-CouponDetail\w*$/.test(n["resource-id"] || "") || ["CouponDetail", "Detalhe do cupão"].includes(label(n)))) throw Error();
+    if (!couponDetail(nodes)) throw Error();
     const code = field("-VoucherCode", (n) => /^Código:\s*\d+$/u.test(label(n).trim())).match(/^Código:\s*(\d+)$/u)?.[1];
     const description = field("-ConditionsContainer", (n) => /-(?:Conditions|Condicoes|Descri)\w*$/i.test(n["resource-id"] || "") && label(n).trim()).replace(/\s+/g, " ");
     const imageLabel = field("-Image", (n) => /^Desconto \d+(?:[.,]\d+)?\s*(?:%|€)? em Cartão na marca /iu.test(label(n)));
@@ -119,6 +120,21 @@ function carouselPosition(nodes, expected, opened) {
   // shortcut: unlabeled slides rely on the store list total, use the carousel total if it becomes accessible again.
   if (label(slide) || !nodes.some((n) => n["resource-id"] === "VouchersList")) return null;
   return Number(slide["resource-id"].match(/-slide(\d+)$/)[1]);
+}
+
+// The nearest coupon of the carousel that was not read yet, to the right when both sides are equally near.
+function nextUnread(read, position, total) {
+  for (let distance = 1; distance < total; distance++)
+    for (const next of [position + distance, position - distance])
+      if (next >= 1 && next <= total && !read.has(next)) return next;
+}
+
+function carouselSwipe(nodes, forward) {
+  const box = boxOf(nodes.find((n) => /^splide\d+-slide\d+$/.test(n["resource-id"] || "") && visible(n)));
+  if (!box) return null;
+  const [left, top, right, bottom] = box, y = Math.round((top + bottom) / 2);
+  const [near, far] = [.1, .9].map((part) => Math.round(left + (right - left) * part));
+  return forward ? [far, y, near, y] : [near, y, far, y];
 }
 
 export function couponTapRange([, top, , bottom], cardTop) {
@@ -186,7 +202,8 @@ const sameControl = (node) => (candidate) => node["resource-id"] ? candidate["re
 async function navigate(device, nodes, node, predicate) {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      await device.tap(node, nodes);
+      // A tap on the position just read is fast. After a failure the Android reader looks the control up again.
+      await device.tap(node, nodes, { direct: attempt === 0 });
       return await device.waitFor(predicate, { timeout: 15000 });
     }
     catch (error) {
@@ -241,15 +258,15 @@ export async function collectAndroidCoupons(device, onProgress = () => {}, { con
     });
     const expected = new Set(couponLinks(nodes).map((n) => n["resource-id"])).size;
     if (!expected || expected > 100) throw new CheckError("UNVERIFIED_EMPTY_STATE");
-    const positions = new Set();
     onProgress({ stage: "coupons", brand, read: 0, total: expected });
-    for (let index = 0; index < expected; index++) {
-      const links = couponLinks(nodes);
-      if (links.length !== expected) throw new CheckError("LAYOUT_CHANGED");
-      let coupon, position, missingBackSince;
-      nodes = await navigate(device, nodes, links[index], (ns) => {
+    const listReady = (ns) => (storeTabs(ns).length > 0 || ns.some((n) => n["resource-id"] === "InsigniaList" || label(n) === "CouponsList")) &&
+      couponLinks(ns).length === expected;
+    let read = new Map(), coupon, position;
+    const detailReady = (opened) => {
+      let missingBackSince;
+      return (ns) => {
         try {
-          position = carouselPosition(ns, expected, index + 1);
+          position = carouselPosition(ns, expected, opened);
           if (!position || position > expected) return false;
           if (!backControl(ns)) {
             // The Back key replaces a missing button only after the screen had time to finish.
@@ -261,18 +278,56 @@ export async function collectAndroidCoupons(device, onProgress = () => {}, { con
           const store = insignia ? label(insignia) : ns.map(label).find((text) => /^Desconto .* em Cartão na marca /iu.test(text))?.replace(/^.* na marca /iu, "");
           return !!store && normalizeBrandLabel(store).startsWith(brandKey);
         } catch { return false; }
-      });
+      };
+    };
+    const save = async () => {
       if (!coupon.discount) {
         coupon.discount = confirmedDiscount(coupon, labelledAmount(nodes)) ?? await readAndroidDiscount(device, nodes);
         coupon.discountSource = "android-image";
       }
-      positions.add(position);
-      coupons.push(coupon);
-      onProgress({ stage: "coupons", brand, read: index + 1, total: expected });
-      nodes = await goBack(device, nodes, (ns) => (storeTabs(ns).length > 0 || ns.some((n) => n["resource-id"] === "InsigniaList" || label(n) === "CouponsList")) &&
-        couponLinks(ns).length === expected);
+      read.set(position, coupon);
+      onProgress({ stage: "coupons", brand, read: read.size, total: expected });
+    };
+    let swiping = !!device.swipe;
+    for (let index = 0; index < expected && read.size < expected; index++) {
+      const links = couponLinks(nodes);
+      if (links.length !== expected) throw new CheckError("LAYOUT_CHANGED");
+      nodes = await navigate(device, nodes, links[index], detailReady(index + 1));
+      await save();
+      if (swiping && expected > 1) {
+        // The open coupon sits in a carousel with the others of this store, in the app's own order.
+        try {
+          for (let moves = 0; read.size < expected; moves++) {
+            const from = position, next = nextUnread(read, from, expected);
+            const swipe = carouselSwipe(nodes, next > from);
+            if (!swipe || moves > expected + 2) throw new CheckError("LAYOUT_CHANGED");
+            // One coupon per swipe. The carousel takes a faster swipe as a flick and can skip a coupon,
+            // and a short one can fall back to the same coupon when the computer is busy.
+            for (let step = Math.abs(next - from); step; step--) await device.swipe(swipe, 1000);
+            const ready = detailReady();
+            let unmoved = 0;
+            // The same position twice means that the swipe had no effect, so the next move repeats it.
+            // The same coupon under another number means that the screen is still changing.
+            nodes = await device.waitFor((ns) => ready(ns) && (position === from ? ++unmoved > 1
+              : read.has(position) || ![...read.values()].some((other) => other.key === coupon.key)), { timeout: 10000 });
+            if (!read.has(position)) await save();
+          }
+        } catch (error) {
+          if (error.code !== "LAYOUT_CHANGED") throw error;
+          // Open every coupon from the list instead, and trust nothing that was read by swiping.
+          device.note?.("swiping failed, opening the coupons one by one");
+          swiping = false;
+          read = new Map();
+          index = -1;
+          // The last screen read can be outdated now. A popup in the way is closed here, or ends the check.
+          nodes = await device.waitFor((ns) => listReady(ns) || couponDetail(ns), { timeout: 15000 });
+        }
+      }
+      // The list is only needed to open another coupon or another store.
+      if ((read.size < expected || brand !== brands.at(-1)) && !listReady(nodes)) nodes = await goBack(device, nodes, listReady);
     }
-    if (positions.size !== expected) throw new CheckError("DUPLICATE_COUPONS");
+    if (read.size !== expected) throw new CheckError("DUPLICATE_COUPONS");
+    coupons.push(...read.values());
   }
   if (new Set(coupons.map((c) => c.key)).size !== coupons.length)
     throw new CheckError("DUPLICATE_COUPONS");
@@ -591,7 +646,12 @@ export function androidDevice({ adb, android, readLayout, capture, activeUser, s
     note,
     appVersion: async () => (await adb(["shell", "dumpsys", "package", app])).match(/versionName=(\S+)/)?.[1] || null,
     waitFor: (predicate, options) => waitForAndroid(device, predicate, options),
-    async tap(node, nodes) {
+    async swipe([x1, y1, x2, y2], ms) {
+      await activeUser.assertCurrent();
+      note("swipe");
+      await adb(["shell", "input", "touchscreen", "swipe", ...[x1, y1, x2, y2, ms].map(String)]);
+    },
+    async tap(node, nodes, { direct = false } = {}) {
       await activeUser.assertCurrent();
       // Close buttons often have no ID, so the closer's own choice is tapped by its position.
       const dialog = node && nodes && findDialog(nodes);
@@ -602,6 +662,9 @@ export function androidDevice({ adb, android, readLayout, capture, activeUser, s
       const id = node["resource-id"];
       const isListLink = (candidates) => [...storeTabs(candidates), ...couponLinks(candidates)].some((n) => n["resource-id"] === id);
       const listLink = isListLink(nodes || [node]);
+      // Only inside the coupon list. The app opens promotions over its home screen, with buttons where the tabs are.
+      // Reported positions can lag behind scrolling and layout, so both of these end the direct tap below.
+      direct &&= !!nodes && listLink;
       for (let attempt = 0; listLink || node.hidden || node["off-screen"]; attempt++) {
         if (attempt >= 20 || !listLink) throw new CheckError("LAYOUT_CHANGED");
         nodes ||= await device.read();
@@ -611,16 +674,19 @@ export function androidDevice({ adb, android, readLayout, capture, activeUser, s
           if (error.code !== "LAYOUT_CHANGED") throw error;
           // List entries can appear before their container has finished laying out.
           nodes = await device.read();
+          direct = false;
           swipe = couponNavigationSwipe(nodes, id);
         }
         if (!swipe) break;
         await activeUser.assertCurrent();
         await adb(["shell", "input", "touchscreen", "swipe", ...swipe.map(String), "1000"]);
         nodes = undefined;
+        direct = false;
       }
       await activeUser.assertCurrent();
       const point = couponBackPoint(nodes?.find((n) => n["resource-id"] === id));
       if (point) return tapPoint(point);
+      if (direct && boxOf(node)) return tapPoint(center(node));
       await android(["input", `--device=${serial}`, "tap", "--wait=10000", `id=/^${id.replaceAll("/", "\\/")}$/`]);
     },
   };

@@ -52,7 +52,7 @@ const ok = { result: "ok", tries: 1 }, second = { result: "ok", tries: 2 };
 const stops = (result, tries = 2) => ({ result, tries });
 const breakages = {
   // New popups
-  "nothing is broken": [() => {}, ok],
+  "nothing is broken": [() => {}, { ...ok, opened: 3 }],
   "popup with a labelled close icon": [everywhere(popup("b40-PopupPromo", ["Novidade", "Conheça a nova campanha"], [["Fechar", X], ["Participar", wide, accept]])), ok],
   "popup where the close icon has only an ID": [everywhere(popup("b41-ModalCampaign", ["Campanha de inverno"], [["", X, "close", { id: "b41-CloseBtn", icon: "\ue981" }], ["Subscrever", wide, accept]])), ok],
   "dialog with Agora não": [everywhere(popup("b42-x", ["Quer receber ofertas?"], [["Ativar", left, accept], ["Agora não", right]], { cls: dialog })), ok],
@@ -128,6 +128,15 @@ const breakages = {
   "coupon fields with other IDs": [(sim) => sim.alter(both(rename(/-VoucherCode$/, "-CodeText"), rename(/-b6-Date$/, "-Validity"), rename(/-b9-ConditionsContainer$/, "-Description"), rename(/-b8-Image$/, "-Picture"))), ok],
   "coupon without a store badge": [(sim) => sim.alter(drop(/-InsigniaImage$/)), ok],
   "coupon without a carousel": [(sim) => sim.alter(rename(/^splide13-slide0\d$/, "Card")), ok],
+  "first coupon of the list in the middle of the carousel": [(sim) => { sim.order = (i, total) => (i + 2) % total; }, { ...ok, opened: 3 }],
+  "swipe that skips a coupon": [(sim) => { sim.swipeStep = (count) => count === 1 ? 2 : 1; }, { ...ok, opened: 3 }],
+  "swipe without effect": [(sim) => { sim.swipeStep = (count) => count === 2 ? 0 : 1; }, { ...ok, opened: 3 }],
+  "carousel that stops moving halfway": [(sim) => { sim.swipeStep = (count) => count < 3 ? 1 : 0; }, { ...ok, opened: 10 }],
+  "popup over the Back button during a swipe": [(sim) => { sim.swipeStep = () => {
+    const page = popup("b56-Popup", ["Campanha"], [["Fechar", X, "stay"], ["Ativar", [0, 144, 118, 262], accept]], { box: [0, 0, 1080, 2400] });
+    sim.popups.push({ from: 0, build: page });
+    return 0;
+  }; }, stops("LAYOUT_CHANGED")],
   "balance container with another ID": [(sim) => sim.alter(both(rename(/^Right$/, "Amount"), rename(/^TooltipBalance$/, "Wallet"), rename(/^BottomLeft$/, "Savings"))), ok],
   "account number section with another ID": [(sim) => sim.alter(rename(/^Client_AccountNumber$/, "CardNumber")), ok],
   "coupon code missing": [(sim) => sim.alter(drop(/^(?:Código:|.*-VoucherCode$)/)), stops("LAYOUT_CHANGED")],
@@ -184,6 +193,7 @@ for (const [name, [breakApp, expected]] of Object.entries(breakages)) {
       const failures = listFailures(db);
       assert.equal(result.ok ? "ok" : result.code, expected.result, JSON.stringify({ failures, taps: sim.tapLog.slice(-6) }));
       assert.equal(sim.tries, expected.tries);
+      if (expected.opened) assert.equal(sim.opened, expected.opened);
       assert.ok(!sim.pressed.some((control) => forbidden.test(control)), `The reader pressed ${sim.pressed}`);
       if (result.ok) {
         assert.deepEqual(db.prepare("SELECT json_extract(payload,'$.code') AS code FROM coupons ORDER BY code").all().map((row) => row.code), allCodes);
