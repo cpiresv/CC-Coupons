@@ -74,6 +74,7 @@ export async function selectAndroidUser(adb, id) {
   throw new CheckError("TIMEOUT");
 }
 
+const couponDetail = (nodes) => nodes.some((n) => /-CouponDetail\w*$/.test(n["resource-id"] || "") || ["CouponDetail", "Detalhe do cupão"].includes(label(n)));
 const isDateRange = (text) => { try { return !!parseDateRange(text); } catch { return false; } };
 
 export function parseAndroidCoupon(nodes, brand) {
@@ -86,7 +87,7 @@ export function parseAndroidCoupon(nodes, brand) {
     return texts[0];
   };
   try {
-    if (!nodes.some((n) => /-CouponDetail\w*$/.test(n["resource-id"] || "") || ["CouponDetail", "Detalhe do cupão"].includes(label(n)))) throw Error();
+    if (!couponDetail(nodes)) throw Error();
     const code = field("-VoucherCode", (n) => /^Código:\s*\d+$/u.test(label(n).trim())).match(/^Código:\s*(\d+)$/u)?.[1];
     const description = field("-ConditionsContainer", (n) => /-(?:Conditions|Condicoes|Descri)\w*$/i.test(n["resource-id"] || "") && label(n).trim()).replace(/\s+/g, " ");
     const imageLabel = field("-Image", (n) => /^Desconto \d+(?:[.,]\d+)?\s*(?:%|€)? em Cartão na marca /iu.test(label(n)));
@@ -315,10 +316,12 @@ export async function collectAndroidCoupons(device, onProgress = () => {}, { con
           swiping = false;
           read = new Map();
           index = -1;
+          // The last screen read can be outdated now. A popup in the way is closed here, or ends the check.
+          nodes = await device.waitFor((ns) => listReady(ns) || couponDetail(ns), { timeout: 15000 });
         }
       }
       // The list is only needed to open another coupon or another store.
-      if (read.size < expected || brand !== brands.at(-1)) nodes = await goBack(device, nodes, listReady);
+      if ((read.size < expected || brand !== brands.at(-1)) && !listReady(nodes)) nodes = await goBack(device, nodes, listReady);
     }
     if (read.size !== expected) throw new CheckError("DUPLICATE_COUPONS");
     coupons.push(...read.values());
@@ -656,7 +659,8 @@ export function androidDevice({ adb, android, readLayout, capture, activeUser, s
       const id = node["resource-id"];
       const isListLink = (candidates) => [...storeTabs(candidates), ...couponLinks(candidates)].some((n) => n["resource-id"] === id);
       const listLink = isListLink(nodes || [node]);
-      // Only coupon navigation. The profile page draws its Back button late, so opening it stays unhurried.
+      // Only for coupon navigation. The profile page draws its Back button late, so opening it stays unhurried.
+      // Reported positions can lag behind scrolling and layout, so both of these end the direct tap below.
       direct &&= !!nodes && (listLink || node === couponsTab(nodes));
       for (let attempt = 0; listLink || node.hidden || node["off-screen"]; attempt++) {
         if (attempt >= 20 || !listLink) throw new CheckError("LAYOUT_CHANGED");
@@ -667,13 +671,13 @@ export function androidDevice({ adb, android, readLayout, capture, activeUser, s
           if (error.code !== "LAYOUT_CHANGED") throw error;
           // List entries can appear before their container has finished laying out.
           nodes = await device.read();
+          direct = false;
           swipe = couponNavigationSwipe(nodes, id);
         }
         if (!swipe) break;
         await activeUser.assertCurrent();
         await adb(["shell", "input", "touchscreen", "swipe", ...swipe.map(String), "1000"]);
         nodes = undefined;
-        // Reported positions can lag behind scrolling.
         direct = false;
       }
       await activeUser.assertCurrent();

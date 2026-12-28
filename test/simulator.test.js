@@ -130,8 +130,12 @@ const breakages = {
   "coupon without a carousel": [(sim) => sim.alter(rename(/^splide13-slide0\d$/, "Card")), ok],
   "first coupon of the list in the middle of the carousel": [(sim) => { sim.order = (i, total) => (i + 2) % total; }, { ...ok, opened: 3 }],
   "swipe that skips a coupon": [(sim) => { sim.swipeStep = (count) => count === 1 ? 2 : 1; }, { ...ok, opened: 3 }],
-  "carousel that ignores swipes": [(sim) => { sim.swipeStep = () => 0; }, { ...ok, opened: 10 }],
   "carousel that stops moving halfway": [(sim) => { sim.swipeStep = (count) => count < 3 ? 1 : 0; }, { ...ok, opened: 10 }],
+  "popup over the Back button during a swipe": [(sim) => { sim.swipeStep = () => {
+    const page = popup("b56-Popup", ["Campanha"], [["Fechar", X, "stay"], ["Ativar", [0, 144, 118, 262], accept]], { box: [0, 0, 1080, 2400] });
+    sim.popups.push({ from: 0, build: page });
+    return 0;
+  }; }, stops("LAYOUT_CHANGED")],
   "balance container with another ID": [(sim) => sim.alter(both(rename(/^Right$/, "Amount"), rename(/^TooltipBalance$/, "Wallet"), rename(/^BottomLeft$/, "Savings"))), ok],
   "account number section with another ID": [(sim) => sim.alter(rename(/^Client_AccountNumber$/, "CardNumber")), ok],
   "coupon code missing": [(sim) => sim.alter(drop(/^(?:Código:|.*-VoucherCode$)/)), stops("LAYOUT_CHANGED")],
