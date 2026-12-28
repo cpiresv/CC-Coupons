@@ -662,9 +662,9 @@ export function androidDevice({ adb, android, readLayout, capture, activeUser, s
       const id = node["resource-id"];
       const isListLink = (candidates) => [...storeTabs(candidates), ...couponLinks(candidates)].some((n) => n["resource-id"] === id);
       const listLink = isListLink(nodes || [node]);
-      // Only for coupon navigation. The profile page draws its Back button late, so opening it stays unhurried.
+      // Only inside the coupon list. The app opens promotions over its home screen, with buttons where the tabs are.
       // Reported positions can lag behind scrolling and layout, so both of these end the direct tap below.
-      direct &&= !!nodes && (listLink || node === couponsTab(nodes));
+      direct &&= !!nodes && listLink;
       for (let attempt = 0; listLink || node.hidden || node["off-screen"]; attempt++) {
         if (attempt >= 20 || !listLink) throw new CheckError("LAYOUT_CHANGED");
         nodes ||= await device.read();
