@@ -302,7 +302,7 @@ test("One notice names the accounts that were not read, what is missing and the 
   } finally { db.close(); }
 });
 
-test("the scheduled check waits for a quiet Mac, but at most until two hours after its time", async (t) => {
+test("the scheduled check waits for a quiet computer, but at most until two hours after its time", async (t) => {
   flushNotifications = async () => {};
   const waitUntil = async (calmAt) => {
     const db = openStore(":memory:");

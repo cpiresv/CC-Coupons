@@ -26,7 +26,7 @@ import {
 } from "../src/storage.js";
 import { acquireLock } from "../src/lock.js";
 import { flushNotifications } from "../src/notifications.js";
-import { due, plist } from "../src/schedule.js";
+import { due, units } from "../src/schedule.js";
 import { createApp } from "../src/server.js";
 import { port } from "../src/config.js";
 import { chromium } from "playwright";
@@ -364,16 +364,26 @@ test("Missing Telegram configuration leaves queued messages unsent", async () =>
     db.close();
   }
 });
-test("Scheduler uses Lisbon wall time including DST and generates a valid launchd shape", () => {
+test("Scheduler uses Lisbon wall time including DST and generates valid systemd units", () => {
   assert.equal(due(new Date("2026-07-01T08:00:00Z"), "09:00"), true);
   assert.equal(due(new Date("2026-11-01T08:59:00Z"), "09:00"), false);
   assert.throws(() => due(now, "25:00"));
-  assert.throws(() => plist("09:60"), /DAILY_CHECK_TIME/);
-  const definition = plist("17:05");
-  assert.match(definition, /<key>ProgramArguments<\/key><array><string>\/usr\/bin\/env<\/string><string>\//);
-  assert.match(definition, /<key>StartCalendarInterval<\/key><dict><key>Hour<\/key><integer>17<\/integer><key>Minute<\/key><integer>5<\/integer><\/dict>/);
-  assert.match(definition, /<key>RunAtLoad<\/key><true\/>/);
-  assert.doesNotMatch(definition, /<key>StartInterval<\/key>/);
+  assert.throws(() => units("09:60"), /DAILY_CHECK_TIME/);
+  const definitions = units("17:05");
+  assert.deepEqual(Object.keys(definitions), ["cc-coupons.service", "cc-coupons-daily.service", "cc-coupons-daily.timer"]);
+  const timer = definitions["cc-coupons-daily.timer"];
+  assert.match(timer, /^OnCalendar=\*-\*-\* 17:05:00 Europe\/Lisbon$/m);
+  assert.match(timer, /^Persistent=true$/m);
+  assert.match(timer, /^OnStartupSec=2min$/m);
+  assert.match(timer, /^WantedBy=timers\.target$/m);
+  const check = definitions["cc-coupons-daily.service"];
+  assert.match(check, /^Type=oneshot$/m);
+  assert.match(check, /^ExecStart=\/\S+ \/\S+\/src\/schedule\.js tick$/m);
+  assert.doesNotMatch(check, /^\[Install\]/m);
+  const dashboard = definitions["cc-coupons.service"];
+  assert.match(dashboard, /^ExecStart=\/\S+ \/\S+\/src\/server\.js$/m);
+  assert.match(dashboard, /^Restart=on-failure$/m);
+  assert.match(dashboard, /^WantedBy=default\.target$/m);
 });
 test("LAN and Tailscale API accepts this Mac's addresses and rejects foreign hosts, origins, invalid accounts and concurrent checks", async (t) => {
   t.mock.method(os, "networkInterfaces", () => ({
