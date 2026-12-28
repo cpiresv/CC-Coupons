@@ -50,7 +50,7 @@ async function readDiscountOnce(device, nodes) {
   try {
     const filename = path.join(directory, "screen.png");
     await writeFile(filename, await device.capture(), { mode: 0o600 });
-    const { discount } = await readImage("read-discount.swift", [filename, ...region, ...screen.slice(2)]);
+    const { discount } = await readImage("discount", [filename, ...region, ...screen.slice(2)]);
     const amount = discount?.match(/^(\d+(?:[.,]\d+)?)\s*(%|€)$/u);
     if (!amount || !Number.isFinite(Number(expected)) ||
         Number(amount[1].replace(",", ".")) !== Number(expected)) throw new CheckError("DISCOUNT_UNCONFIRMED");

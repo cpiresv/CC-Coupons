@@ -8,3 +8,4 @@ data/
 .impeccable/hook.cache.json
 *.log
 .DS_Store
+.venv/

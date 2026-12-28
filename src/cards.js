@@ -1,13 +1,11 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { openAndroid, androidTarget } from "./android.js";
-import { dataDir, root, prepareData } from "./config.js";
+import { dataDir, prepareData } from "./config.js";
 import { CheckError } from "./extraction.js";
 import { acquireLock } from "./lock.js";
+import { readImage } from "./image-text.js";
 
-const execute = promisify(execFile);
 const visible = (node) => !node.hidden && !node["off-screen"];
 const label = (node) => node.text || node["content-desc"] || "";
 // The app's Usar Cartão sheet has no stable screen label; its close button identifies it.
@@ -55,8 +53,7 @@ export async function activateCard(db, accountId, openDevice = openAndroid) {
     await writeFile(screenshot, await device.capture(), { mode: 0o600 });
     let remainingSeconds;
     try {
-      const { stdout } = await execute("/usr/bin/swift", [path.join(root, "src/read-card.swift"), screenshot, cropped, ...bounds.map(String)], { timeout: 45000, maxBuffer: 4096 });
-      ({ remainingSeconds } = JSON.parse(stdout));
+      ({ remainingSeconds } = await readImage("card", [screenshot, cropped, ...bounds], 45000));
     } catch { throw new CheckError("CARD_UNCONFIRMED"); }
     if (!Number.isInteger(remainingSeconds) || remainingSeconds < 1 || remainingSeconds > 600)
       throw new CheckError("CARD_UNCONFIRMED");

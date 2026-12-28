@@ -14,6 +14,7 @@ import { sendCardPhoto } from "../src/notifications.js";
 import { port } from "../src/config.js";
 
 const execute = promisify(execFile);
+const draw = (...args) => execute(".venv/bin/python", ["-I", "test/fixtures/draw.py", ...args]);
 const node = (id, text, bounds) => ({ "resource-id": id, text, bounds });
 const home = [node("UseCardLink", "Usar Cartão")];
 const selection = [node("b38-Skip", "Saltar"), node("b38-SelectAll3", "Selecionar todos")];
@@ -44,12 +45,12 @@ test("Card navigation skips coupons and validates the observed authorization bou
   assert.throws(() => cardBounds([{ ...authorized[0], hidden: true }, authorized[2]]), { code: "LAYOUT_CHANGED" });
 });
 
-test("Real macOS recognition confirms the timer and barcode; activation persists without renewing or crossing accounts", { skip: process.platform !== "darwin" }, async () => {
+test("Real picture recognition confirms the timer and barcode; activation persists without renewing or crossing accounts", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "cc-card-test-"));
   const db = openStore(":memory:");
   try {
     const file = path.join(directory, "screen.png");
-    await execute("/usr/bin/swift", ["test/fixtures/card-image.swift", file, "09:47"]);
+    await draw("card", file, "09:47");
     const device = fakeDevice(async () => readFile(file));
     const before = Date.now();
     const card = await activateCard(db, "account-1", async (id) => { assert.equal(id, "account-1"); return device; });
@@ -63,7 +64,7 @@ test("Real macOS recognition confirms the timer and barcode; activation persists
     const png = db.prepare("SELECT image FROM card_sessions").get().image;
     assert.deepEqual([...png.slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
     for (const timer of ["00:00", "10:01", "invalid"]) {
-      await execute("/usr/bin/swift", ["test/fixtures/card-image.swift", file, timer]);
+      await draw("card", file, timer);
       const failed = fakeDevice(async () => readFile(file));
       await assert.rejects(activateCard(db, "account-2", async () => failed), { code: "CARD_UNCONFIRMED" });
       assert.equal(failed.closed, true);

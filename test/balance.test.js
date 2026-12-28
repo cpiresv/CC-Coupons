@@ -7,8 +7,10 @@ import os from "node:os";
 import path from "node:path";
 import { balanceBounds, parseBalance, readAndroidBalance } from "../src/balance.js";
 import { openStore, saveBalance, dashboardData, recordFailure } from "../src/storage.js";
+import { readImage } from "../src/image-text.js";
 
 const execute = promisify(execFile);
+const draw = (...args) => execute(".venv/bin/python", ["-I", "test/fixtures/draw.py", ...args]);
 const screen = [
   { text: "HomePage", bounds: "[0,0][600,1000]" },
   { "resource-id": "Right", bounds: "[350,150][560,300]" },
@@ -91,7 +93,7 @@ test("Only confirmed changes from each account's saved balance create history an
   } finally { db.close(); }
 });
 
-test("macOS reads the spendable balance region without using lifetime savings or inventing zero", { skip: process.platform !== "darwin" }, async () => {
+test("The picture reader reads the spendable balance region without using lifetime savings or inventing zero", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "cc-balance-test-"));
   try {
     const filename = path.join(directory, "screen.png");
@@ -104,7 +106,7 @@ test("macOS reads the spendable balance region without using lifetime savings or
       capture: () => readFile(filename),
     };
     for (const [amount, cents] of [["15,83 €", 1583], ["0,00 €", 0]]) {
-      await execute("/usr/bin/swift", ["test/fixtures/balance-image.swift", filename, amount]);
+      await draw("balance", filename, amount);
       const before = Date.now();
       const balance = await readAndroidBalance(device);
       assert.equal(balance.cents, cents);
@@ -120,8 +122,8 @@ test("macOS reads the spendable balance region without using lifetime savings or
       waitFor: async (predicate) => assert.equal(predicate(shown(texts.shift())), true),
     })).cents, 0);
     assert.equal(reads, 2);
-    await execute("/usr/bin/swift", ["test/fixtures/balance-image.swift", filename, "••,•• €"]);
-    await assert.rejects(execute("/usr/bin/swift", ["src/read-balance.swift", filename, ...balanceBounds(screen).map(String)]));
+    await draw("balance", filename, "••,•• €");
+    await assert.rejects(readImage("balance", [filename, ...balanceBounds(screen)]));
     const loading = await readFile(filename);
     let captures = 0, readinessChecks = 0;
     const waitFor = device.waitFor;

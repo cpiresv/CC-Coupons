@@ -5,11 +5,12 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, open, readFile, rename, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { selectAccounts, dataDir, root } from "./config.js";
+import { selectAccounts, dataDir } from "./config.js";
 import { lisbonParts, parseDateRange } from "./dates.js";
 import { CheckError } from "./extraction.js";
 import { readAndroidBalance } from "./balance.js";
 import { labelledAmount, readAndroidDiscount } from "./discount.js";
+import { readImage } from "./image-text.js";
 import {
   accountNumber, backControl, bounds as boxOf, center, clickable, couponLinks, couponsTab, dialogAction, findDialog,
   label, layoutNodes, noCoupons, profileButton, signedOut, storeTabs, termsScreen, visible,
@@ -26,6 +27,12 @@ const identitiesPath = path.join(dataDir, "android", "account-identities.json");
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const missingTarget = (error) => error.code === "ANDROID_UNAVAILABLE" &&
   /No matching elements/.test(error.cause?.stderr || "");
+
+// The host GPU needs an X display. A service started before the desktop session has none and renders in software.
+export function emulatorGpu(display = process.env.DISPLAY) {
+  const number = display?.match(/^:(\d+)(?:\.\d+)?$/)?.[1];
+  return number && existsSync(`/tmp/.X11-unix/X${number}`) ? "host" : "swiftshader_indirect";
+}
 
 export function androidTarget(accountId, sharedUsers = process.env.ANDROID_SHARED_USERS) {
   const dedicatedPort = dedicatedPorts[accountId];
@@ -626,13 +633,12 @@ export async function openAndroid(accountId, { headed = false, sharedUsers, onFa
   const enrolling = headed && accountId === "account-4" &&
     ["account-1", "account-2", "account-3"].every(id => identities?.[id]);
   if (user && !expected && !enrolling) throw new CheckError("ANDROID_SETUP_REQUIRED");
-  const sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || path.join(os.homedir(), "Library/Android/sdk");
+  const sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || path.join(os.homedir(), "Android/Sdk");
   const adbPath = path.join(sdk, "platform-tools/adb");
   const cli = path.join(sdk, "cmdline-tools/latest/bin/android");
   const emulator = path.join(sdk, "emulator/emulator");
   const directory = path.join(dataDir, "android");
   const env = { ...process.env, ANDROID_HOME: sdk, ADB_MDNS: "0" };
-  if (!env.JAVA_HOME) env.JAVA_HOME = ["/opt/homebrew", "/usr/local"].map((p) => `${p}/opt/openjdk/libexec/openjdk.jdk/Contents/Home`).find(existsSync);
   if (![adbPath, cli, emulator].every(existsSync)) throw new CheckError("ANDROID_SETUP_REQUIRED");
   let definition;
   try { definition = await readFile(path.join(process.env.ANDROID_AVD_HOME || path.join(os.homedir(), ".android/avd"), `${avd}.ini`), "utf8"); } catch { throw new CheckError("ANDROID_SETUP_REQUIRED"); }
@@ -676,7 +682,7 @@ export async function openAndroid(accountId, { headed = false, sharedUsers, onFa
       const log = await open(path.join(directory, `${accountId}-emulator.log`), "a", 0o600);
       try {
         // Separate virtual networks avoid shared Wi-Fi conflicts between accounts.
-        child = spawn(emulator, ["-avd", avd, "-port", port, "-gpu", "host", "-feature", "-WiFiPacketStream", "-no-metrics", "-crash-report-mode", "never", "-no-snapshot", ...(!headed ? ["-no-window"] : []), "-no-audio", "-no-boot-anim", "-camera-back", "none", "-camera-front", "none", "-timezone", "Europe/Lisbon"], { env, stdio: ["ignore", log.fd, log.fd] });
+        child = spawn(emulator, ["-avd", avd, "-port", port, "-gpu", emulatorGpu(), "-feature", "-WiFiPacketStream", "-no-metrics", "-crash-report-mode", "never", "-no-snapshot", ...(!headed ? ["-no-window"] : []), "-no-audio", "-no-boot-anim", "-camera-back", "none", "-camera-front", "none", "-timezone", "Europe/Lisbon"], { env, stdio: ["ignore", log.fd, log.fd] });
         await new Promise((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });
         owned = true;
       } finally { await log.close(); }
@@ -718,8 +724,7 @@ export async function openAndroid(accountId, { headed = false, sharedUsers, onFa
         let point;
         try {
           await writeFile(filename, await capture(), { mode: 0o600 });
-          const { stdout } = await execute("/usr/bin/swift", [path.join(root, "src/find-promotion-close.swift"), filename], { timeout: 10000, maxBuffer: 1024 });
-          point = JSON.parse(stdout);
+          point = await readImage("promotion-close", [filename], 30000);
         } catch { return false; }
         if (!point) return false;
         await activeUser.assertCurrent();

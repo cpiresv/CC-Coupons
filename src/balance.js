@@ -91,7 +91,7 @@ export async function readAndroidBalance(device) {
       const checkedAt = new Date().toISOString();
       try {
         await writeFile(screenshot, await device.capture(), { mode: 0o600 });
-        const cents = parseBalance((await readImage("read-balance.swift", [screenshot, ...view.bounds, ...(view.amount ? [view.amount] : [])])).amount);
+        const cents = parseBalance((await readImage("balance", [screenshot, ...view.bounds, ...(view.amount ? [view.amount] : [])])).amount);
         if (view.amount && parseBalance(view.amount) !== cents) throw new CheckError("BALANCE_UNCONFIRMED");
         return { cents, checkedAt };
       } catch (error) {

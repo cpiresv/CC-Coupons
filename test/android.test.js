@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { androidAccountFingerprint, androidTarget, collectAndroidCoupons, couponBackPoint, couponNavigationSwipe, couponTapRange, layoutNodes, parseAndroidCoupon, readAndroidAccountFingerprint, selectAndroidUser, waitForAndroid } from "../src/android.js";
+import { androidAccountFingerprint, androidTarget, collectAndroidCoupons, couponBackPoint, couponNavigationSwipe, couponTapRange, emulatorGpu, layoutNodes, parseAndroidCoupon, readAndroidAccountFingerprint, selectAndroidUser, waitForAndroid } from "../src/android.js";
+import { readImage } from "../src/image-text.js";
 import { openStore, saveSnapshot, dashboardData } from "../src/storage.js";
 import { CheckError } from "../src/extraction.js";
 
@@ -584,11 +585,17 @@ test("Coupon navigation resumes after dismissing the Christmas promotion", async
   assert.equal(dismissals, 1);
 });
 
-test("The Christmas promotion detector locates the X and ignores coupon artwork", { skip: process.platform !== "darwin" }, () => {
-  const closePoint = fixture => JSON.parse(execFileSync("/usr/bin/swift", ["src/find-promotion-close.swift", `test/fixtures/${fixture}`]));
-  const [x, y] = closePoint("christmas-promotion.png");
+test("The emulator uses the host GPU only with a reachable X display", () => {
+  assert.equal(emulatorGpu(""), "swiftshader_indirect");
+  assert.equal(emulatorGpu(":987"), "swiftshader_indirect");
+  assert.equal(emulatorGpu("remote:0"), "swiftshader_indirect");
+});
+
+test("The Christmas promotion detector locates the X and ignores coupon artwork", async () => {
+  const closePoint = fixture => readImage("promotion-close", [`test/fixtures/${fixture}`]);
+  const [x, y] = await closePoint("christmas-promotion.png");
   assert.ok(x > 44 && x < 88 && y > 178 && y < 222);
-  assert.equal(closePoint("wells-15-captured.png"), null);
+  assert.equal(await closePoint("wells-15-captured.png"), null);
 });
 
 test("Collection discovers all seven stores and queues new coupons after navigating off-screen tabs", async () => {

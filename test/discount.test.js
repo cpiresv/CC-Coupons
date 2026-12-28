@@ -8,17 +8,18 @@ import path from "node:path";
 import { readAndroidDiscount as readWithRetries } from "../src/discount.js";
 
 const execute = promisify(execFile);
+const draw = (...args) => execute(".venv/bin/python", ["-I", "test/fixtures/draw.py", ...args]);
 const readAndroidDiscount = (device, nodes) => readWithRetries(device, nodes, { tries: 1 });
 
-test("An unclear discount image gets a new picture of the same coupon, and never an unconfirmed value", { skip: process.platform !== "darwin" }, async () => {
+test("An unclear discount image gets a new picture of the same coupon, and never an unconfirmed value", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "cc-discount-retry-"));
   try {
-    const draw = async (text) => {
+    const picture = async (text) => {
       const filename = path.join(directory, `${text}.png`);
-      await execute("/usr/bin/swift", ["test/fixtures/discount-image.swift", filename, text]);
+      await draw("discount", filename, text);
       return readFile(filename);
     };
-    const pictures = { clear: await draw("15%"), other: await draw("20%"), empty: await draw("") };
+    const pictures = { clear: await picture("15%"), other: await picture("20%"), empty: await picture("") };
     const coupon = [{ class: "android.webkit.WebView", bounds: "[0,0][600,1000]" },
       { "resource-id": "coupon-Image", "content-desc": "Desconto 15.00000000 em Cartão na marca Wells", bounds: "[200,300][450,600]" },
       { "resource-id": "coupon-VoucherCode", text: "Código: 10000001" }];
@@ -42,7 +43,7 @@ test("An unclear discount image gets a new picture of the same coupon, and never
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("Image recognition confirms missing discount units and rejects mismatched, ambiguous or out-of-region amounts", { skip: process.platform !== "darwin" }, async () => {
+test("Image recognition confirms missing discount units and rejects mismatched, ambiguous or out-of-region amounts", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "cc-discount-test-"));
   try {
     const filename = path.join(directory, "screen.png");
@@ -50,17 +51,17 @@ test("Image recognition confirms missing discount units and rejects mismatched, 
     const screen = { class: "android.webkit.WebView", bounds: "[0,0][600,1000]" };
     const device = { capture: () => readFile(filename) };
     for (const [visible, expected, discount] of [["15%", "15.00000000", "15%"], ["75 €", "75.00000000", "75 €"], ["0,10 €", "0.10000000", "0,10 €"]]) {
-      await execute("/usr/bin/swift", ["test/fixtures/discount-image.swift", filename, visible]);
+      await draw("discount", filename, visible);
       image["content-desc"] = `DESCONTO ${expected} EM CARTão NA MARCA Wells`;
       assert.equal(await readAndroidDiscount(device, [screen, image]), discount);
     }
     image["content-desc"] = "DESCONTO 15.00000000 EM CARTão NA MARCA Wells";
     await assert.rejects(readAndroidDiscount(device, [screen, image]), { code: "DISCOUNT_UNCONFIRMED" });
     for (const text of ["15", "", "15% 20%"] ) {
-      await execute("/usr/bin/swift", ["test/fixtures/discount-image.swift", filename, text]);
+      await draw("discount", filename, text);
       await assert.rejects(readAndroidDiscount(device, [screen, image]), { code: "DISCOUNT_UNCONFIRMED" });
     }
-    await execute("/usr/bin/swift", ["test/fixtures/discount-image.swift", filename, "15%", "20%"]);
+    await draw("discount", filename, "15%", "20%");
     await assert.rejects(readAndroidDiscount(device, [screen, image]), { code: "DISCOUNT_UNCONFIRMED" });
     for (const nodes of [[screen, image, image], [screen, { ...image, hidden: true }], [screen, { ...image, bounds: "[200,300][601,600]" }], [image]])
       await assert.rejects(readAndroidDiscount(device, nodes), { code: "DISCOUNT_UNCONFIRMED" });
