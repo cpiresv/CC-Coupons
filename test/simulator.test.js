@@ -142,6 +142,13 @@ const breakages = {
   "coupon code missing": [(sim) => sim.alter(drop(/^(?:Código:|.*-VoucherCode$)/)), stops("LAYOUT_CHANGED")],
   "coupon date in a new format": [(sim) => sim.alter(relabel("de 20 de dezembro de 2026 a 3 de janeiro de 2027", "20/12 - 03/01")), stops("LAYOUT_CHANGED")],
 
+  // Upcoming coupons
+  "store with only upcoming coupons as recorded": [(sim) => { sim.upcoming = (brand) => brand === "Continente"; }, ok],
+  "current and upcoming coupons in one store": [(sim) => { sim.upcoming = (brand, i) => i > 0; }, ok],
+  "only upcoming coupons and stores that change slowly": [(sim) => { sim.upcoming = () => true; sim.tabDelay = 5000; }, { ...ok, opened: 3 }],
+  "upcoming coupons that appear before the current ones": [(sim) => { sim.upcoming = (brand, i) => i > 0; sim.currentDelay = 5000; }, ok],
+  "only upcoming coupons and a store that never opens": [(sim) => { sim.upcoming = () => true; sim.selectStore = () => {}; }, stops("LAYOUT_CHANGED")],
+
   // Slow and empty screens
   "slow home": [(sim) => sim.slow("home", 20000), ok],
   "slow list and details": [(sim) => sim.slow("list", 5000).slow("detail", 4000), ok],

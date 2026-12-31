@@ -230,6 +230,22 @@ export function couponLinks(nodes) {
     /^(?:saiba mais|ver (?:mais|detalhes?)|detalhes?)$/i.test(readable(n)));
 }
 
+/**
+ * The texts of the open store's upcoming coupons, or "" without that list. `only` tells that the store has no current
+ * coupons. Unlike a current coupon, an upcoming one does not name its store in the list.
+ */
+export function upcomingCoupons(nodes) {
+  const list = only(nodes.filter((n) => /^FutureCouponsList$/.test(id(n))));
+  if (!list) return { texts: "", only: false };
+  const listed = inside(list);
+  const links = couponLinks(nodes);
+  return {
+    texts: listed.map(readable).filter(Boolean).join("\n"),
+    only: links.length > 0 && links.every((n) => listed.includes(n)) &&
+      !nodes.some((n) => id(n) === "CurrentCouponsList" || /^(?:Cupão)?Desconto .* na marca /iu.test(readable(n))),
+  };
+}
+
 export function accountNumber(nodes) {
   const numbers = (items) => items.filter((n) => visible(n) && /^\d{13}$/.test(label(n)));
   const sections = nodes.filter((n) => visible(n) && id(n) === "Client_AccountNumber");

@@ -48,7 +48,8 @@ export class Simulator {
   constructor() {
     Object.assign(this, { screen: "home", store: 0, index: 0, scroll: 0, row: 0, popups: [], launches: 0, pressed: [], backKeys: 0,
       session: true, loadingUntil: 0, events: [], change: (tree) => tree, brokenLaunches: Infinity, tapLog: [],
-      swipes: 0, swipeStep: () => 1, order: (i) => i });
+      swipes: 0, swipeStep: () => 1, order: (i) => i,
+      upcoming: () => false, tabDelay: 0, currentDelay: 0, listedAt: 0 });
   }
 
   /** Applies a change to every tree. `launches` limits it to the first app starts. */
@@ -65,12 +66,19 @@ export class Simulator {
   go(screen) {
     this.screen = screen;
     this.scroll = 0;
+    this.nextStore = undefined;
+    if (screen === "list") this.listedAt = Date.now();
     this.loadingUntil = Date.now() + (this.delays?.[screen] ?? 0);
     for (const event of this.events) if (event.screen === screen && event.times > 0) {
       event.times--;
       const from = Date.now() + event.delay;
       this.popups.push({ from, build: event.build });
     }
+  }
+  /** Opens a store. The list of the previous store stays for `tabDelay`, and current coupons follow after `currentDelay`. */
+  selectStore(store) {
+    this.scroll = 0;
+    this.nextStore = { store, at: Date.now() + this.tabDelay };
   }
   closePopup(item) { this.popups = this.popups.filter((other) => other !== item); }
 
@@ -84,6 +92,27 @@ export class Simulator {
   }
   useCard = () => el("UseCardLink", "Usar Cartão", [299, 1981, 782, 2110], { on: () => { this.pressed.push("Usar Cartão"); } });
   back = (to) => el("b2-b1-Back", "Voltar página anterior", [0, 144, 118, 262], { on: () => this.go(to) });
+
+  /** Like the app: current and upcoming coupons have separate lists, and an upcoming coupon does not name its store. */
+  couponLists(brand, list) {
+    const entries = list.map(([, amount, text], i) => ({ amount, text, i, upcoming: this.upcoming(brand, i) }));
+    const open = (i) => ({ on: () => { this.index = this.order(i, list.length); this.opened = (this.opened ?? 0) + 1; this.go("detail"); } });
+    const box = [63, 627 - this.scroll, 1018, height];
+    const top = (i) => 669 + i * 459 - this.scroll;
+    const current = Date.now() < this.listedAt + this.currentDelay ? [] : entries.filter((entry) => !entry.upcoming);
+    const future = entries.filter((entry) => entry.upcoming);
+    return [
+      current.length && el("CurrentCouponsList", "", box, { children: current.map(({ amount, text, i }) => el(`l3-16_${i}-cupons`, "", [63, top(i), 1018, top(i) + 420], { children: [
+        el(null, `Desconto ${amount} em Cartão na marca ${brand}${text}`, [301, top(i) + 94, 976, top(i) + 283], { cls: "android.widget.Button" }),
+        el(`l3-16_${i}-seeDetail`, "Saiba mais", [301, top(i) + 310, 892, top(i) + 381], open(i)),
+        el(`l3-16_${i}-Unmarked`, "Selecionar cupão", [921, top(i) + 30, 987, top(i) + 96], { on: () => this.pressed.push("Selecionar cupão") }),
+      ] })) }),
+      future.length && el("FutureCouponsList", "", box, { children: future.map(({ text, i }) => el(`l4-17_${i}-ListItemFutureCoupon`, "", [63, top(i), 1018, top(i) + 423], { children: [
+        el(null, `${text} DE 2 A 10 DE JANEIRO DE 2027`, [301, top(i) + 94, 976, top(i) + 286], { cls: "android.widget.Button" }),
+        el(`l4-17_${i}-seeDetail2`, "Saiba mais", [301, top(i) + 310, 892, top(i) + 381], open(i)),
+      ] })) }),
+    ].filter(Boolean);
+  }
 
   page() {
     if (Date.now() < this.loadingUntil) return [el("reactContainer", "", full)];
@@ -105,6 +134,11 @@ export class Simulator {
       el("Client_AccountNumber", "", [0, 651, width, 803], { children: [
         el(null, "Número de Cartão Continente", [199, 672, 774, 719]), el(null, accountNumber, [199, 714, 774, 782]), el("b5-OpenBS", "", [918, 693, 984, 761])] }),
     ];
+    if (this.nextStore && Date.now() >= this.nextStore.at) {
+      if (this.store !== this.nextStore.store) this.listedAt = Date.now();
+      this.store = this.nextStore.store;
+      this.nextStore = undefined;
+    }
     const brand = stores[this.store], list = offers[brand];
     if (this.screen === "list") {
       const top = 262 - this.scroll;
@@ -112,15 +146,8 @@ export class Simulator {
         el(null, "Cupões", [21, 160, 336, 254]),
         el("b1-Content", "", [0, 252, width, height], { interactions: ["SCROLLABLE"], children: [
           el("InsigniaList", "", [44, top, width, top + 242], { children: stores.map((store, i) =>
-            el(`l1-16_${i}-SelectInsigniaLink2`, store, [44 + i * 420 - this.row, top, 400 + i * 420 - this.row, top + 242], { on: () => { this.store = i; this.scroll = 0; } })) }),
-          el("CurrentCouponsList", "", [63, 627 - this.scroll, 1018, height], { children: list.map(([, amount, text], i) => {
-            const y = 669 + i * 459 - this.scroll;
-            return el(`l3-16_${i}-cupons`, "", [63, y, 1018, y + 420], { children: [
-              el(null, `Desconto ${amount} em Cartão na marca ${brand}${text}`, [301, y + 94, 976, y + 283], { cls: "android.widget.Button" }),
-              el(`l3-16_${i}-seeDetail`, "Saiba mais", [301, y + 310, 892, y + 381], { on: () => { this.index = this.order(i, list.length); this.opened = (this.opened ?? 0) + 1; this.go("detail"); } }),
-              el(`l3-16_${i}-Unmarked`, "Selecionar cupão", [921, y + 30, 987, y + 96], { on: () => this.pressed.push("Selecionar cupão") }),
-            ] });
-          }) }),
+            el(`l1-16_${i}-SelectInsigniaLink2`, store, [44 + i * 420 - this.row, top, 400 + i * 420 - this.row, top + 242], { on: () => this.selectStore(i) })) }),
+          ...this.couponLists(brand, list),
         ] }),
         this.useCard(), this.bottomBar("coupons"),
       ];

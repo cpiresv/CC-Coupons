@@ -13,7 +13,7 @@ import { labelledAmount, readAndroidDiscount } from "./discount.js";
 import { readImage } from "./image-text.js";
 import {
   accountNumber, backControl, bounds as boxOf, center, clickable, couponLinks, couponsTab, dialogAction, findDialog,
-  label, layoutNodes, noCoupons, profileButton, signedOut, storeTabs, termsScreen, visible,
+  label, layoutNodes, noCoupons, profileButton, signedOut, storeTabs, termsScreen, upcomingCoupons, visible,
 } from "./screens.js";
 import { captureScreen, personalWords, screenName } from "./failures.js";
 
@@ -253,7 +253,9 @@ export async function collectAndroidCoupons(device, onProgress = () => {}, { con
     const brandKey = normalizeBrandLabel(brand);
     const tab = storeTabs(nodes).find((n) => label(n) === brand);
     if (!tab) throw new CheckError("LAYOUT_CHANGED");
-    let emptySince;
+    let emptySince, upcomingSince, upcomingTexts;
+    // The first store can be open already. Any other store must replace the list of the store before it.
+    const previousTexts = brand === brands[0] ? "" : upcomingCoupons(nodes).texts;
     nodes = await navigate(device, nodes, tab, (ns) => {
       const links = couponLinks(ns);
       // An empty list can appear while the coupons load. It never replaces the saved coupons.
@@ -261,6 +263,14 @@ export async function collectAndroidCoupons(device, onProgress = () => {}, { con
         emptySince ??= Date.now();
         if (Date.now() - emptySince >= 10000) throw new CheckError("UNVERIFIED_EMPTY_STATE");
       } else emptySince = undefined;
+      // Upcoming coupons can appear before the current ones, so a list with only upcoming coupons must stay unchanged.
+      // Every coupon still has to name this store when it opens.
+      const upcoming = upcomingCoupons(ns);
+      if (upcoming.only && upcoming.texts !== previousTexts) {
+        if (upcoming.texts !== upcomingTexts) [upcomingSince, upcomingTexts] = [Date.now(), upcoming.texts];
+        return Date.now() - upcomingSince >= 8000;
+      }
+      upcomingTexts = undefined;
       return links.length > 0 && ns.some((n) => {
         const description = normalizeBrandLabel(label(n));
         return description.startsWith("desconto ") && description.includes(`na marca ${brandKey}`);
