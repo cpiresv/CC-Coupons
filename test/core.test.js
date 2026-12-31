@@ -390,7 +390,8 @@ test("A forwarded Tailscale HTTP address is accepted only exactly, through loopb
   const db = openStore(":memory:");
   const httpHost = "100.101.125.114:4310";
   const forwarded = createApp(db, async () => [], "coupon-mac.tail1234.ts.net", undefined, undefined, httpHost).listen(0, "127.0.0.1");
-  const plain = createApp(db, async () => [], "coupon-mac.tail1234.ts.net").listen(0, "127.0.0.1");
+  // An explicit empty address, because the default comes from this computer's own .env.
+  const plain = createApp(db, async () => [], "coupon-mac.tail1234.ts.net", undefined, undefined, "").listen(0, "127.0.0.1");
   await Promise.all([forwarded, plain].map((s) => new Promise((r) => s.once("listening", r))));
   const status = (server, headers) => new Promise((resolve, reject) => {
     const req = http.request(`http://127.0.0.1:${server.address().port}/api/state`, { headers }, (res) => {
